@@ -1,0 +1,16 @@
+import { Link } from "wouter";
+import { BarChart3, ExternalLink, LayoutDashboard, LogOut, Plus, ScanLine, Users } from "lucide-react";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { trpc } from "@/lib/trpc";
+import { LanguageSwitcher } from "@/lib/i18n";
+import { PUBLIC_HOST } from "@/lib/siteConfig";
+
+export default function Dashboard() {
+  const { user, loading, logout } = useAuth({ redirectOnUnauthenticated: true });
+  const profiles = trpc.profiles.mine.useQuery(undefined, { enabled: Boolean(user) });
+  if (loading || !user) return <div className="dashboard-loading"><div className="loading-signal">⌁</div><p>Opening your TapDZ workspace…</p></div>;
+  return <div className="app-dashboard">
+    <aside className="app-sidebar"><Link href="/" className="brand"><span className="profile-brand-mark">⌁</span><span>TAP<span>DZ</span></span></Link><div className="app-nav"><div className="app-nav-active"><LayoutDashboard size={16} /> Overview</div><div><Users size={16} /> Team cards</div><div><BarChart3 size={16} /> Analytics</div></div><button className="logout-button" onClick={() => void logout()}><LogOut size={15} /> Log out</button></aside>
+    <main className="dashboard-content"><div className="dash-top"><div><span className="eyebrow">YOUR WORKSPACE</span><h1>Good to see you, {user.name?.split(" ")[0] || "there"}.</h1><p>Manage your identity, cards, offers, and the conversations they create.</p></div><div className="dashboard-quick-actions"><LanguageSwitcher /><Link className="outline-button" href="/shop"><ScanLine size={16} /> QR campaign kit</Link><Link className="button button-gold" href="/demo/bogota"><ExternalLink size={16} /> View Bogota demo</Link></div></div><div className="dash-stat-grid"><div><span>PROFILE VIEWS</span><strong>—</strong><small>Connect a profile to begin</small></div><div><span>LINK CLICKS</span><strong>—</strong><small>Analytics will appear here</small></div><div><span>NEW LEADS</span><strong>—</strong><small>Lead capture is ready</small></div></div><section className="cards-panel"><div className="panel-heading"><div><h2>Your cards</h2><p>Create your first profile or connect an existing card.</p></div><button className="outline-button"><Plus size={16} /> New profile</button></div>{profiles.isLoading ? <div className="empty-card">Loading your profiles…</div> : profiles.data?.length ? <div className="profile-list">{profiles.data.map(profile => <div className="profile-list-row" key={profile.id}><div className="list-avatar">{profile.displayName.slice(0,2).toUpperCase()}</div><div><strong>{profile.displayName}</strong><span>{PUBLIC_HOST}/p/{profile.slug}</span></div><span className={`status-dot status-${profile.status}`}>{profile.status}</span><Link href={`/p/${profile.slug}`}><ExternalLink size={16} /></Link></div>)}</div> : <div className="empty-card"><div className="empty-icon"><ScanLine size={22} /></div><h3>Your identity starts here.</h3><p>Your profile will hold your contact details, links, booking actions, and the QR destination for your card.</p><div className="empty-actions"><button className="button button-gold"><Plus size={16} /> Create a profile</button><Link className="outline-button" href="/shop">Open shop campaign kit</Link></div></div>}</section></main>
+  </div>;
+}

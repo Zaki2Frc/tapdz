@@ -1,0 +1,15 @@
+BOGOTA — NFC WRITE CARD (DRAFT)
+
+NFC is postponed for the current Bogota beta. Do not prepare or distribute NFC tags yet.
+
+When NFC is approved for launch, set the destination to:
+<canonical-site-url>/p/wiam-mini-manage
+
+How to write the tag:
+1. Use a writable NFC tag or NFC business card.
+2. On a compatible Android phone, open an NFC writer app.
+3. Choose Write > Add a URL/Link.
+4. Paste the approved production destination URL above.
+5. Tap the phone to the physical tag and verify that the Bogota profile opens.
+
+Important: TapDZ supplies and manages the destination link. The NFC tag/card is a physical item and must be purchased or supplied separately. Confirm the production URL before encoding any physical item.
