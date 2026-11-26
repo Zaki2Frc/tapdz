@@ -194,6 +194,7 @@ export default defineConfig({
       ".manus-asia.computer",
       ".manuscomputer.ai",
       ".manusvm.computer",
+      ".app.github.dev",
       "localhost",
       "127.0.0.1",
     ],

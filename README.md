@@ -2,8 +2,9 @@
 
 React / Express / tRPC / Drizzle starter, adapted from the Sandbox web-db-user template.
 
-- `pnpm dev`: development server; honors `PORT` (default 3000).
-- `pnpm build` / `pnpm start`: build and serve `dist/index.js` and `dist/public/`.
+- `pnpm dev`: full-stack development server bound to `0.0.0.0:$PORT` (default `3000`); open `http://localhost:3000` locally or forward port `3000` in Codespaces.
+- `pnpm dev:static`: frontend-only Vite preview on `0.0.0.0:$PORT` (default `3000`).
+- `pnpm build` then `pnpm start`: build and serve `dist/index.js` and `dist/public/` on `0.0.0.0:$PORT` (default `3000`).
 - `pnpm db:migrate`: apply checked-in migrations. `pnpm db:push`: generate and apply new schema changes.
 - `pnpm check` / `pnpm test`: types and application tests.
 - Set `VITE_PUBLIC_BASE_URL` at build time when QR codes and shared links should use a canonical domain; otherwise the current browser origin is used.
