@@ -1,4 +1,4 @@
-import { int, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import { int, index, json, mysqlEnum, mysqlTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
 
 export const users = mysqlTable("users", {
   id: int("id").autoincrement().primaryKey(),
@@ -15,6 +15,7 @@ export const users = mysqlTable("users", {
 export const profiles = mysqlTable("profiles", {
   id: int("id").autoincrement().primaryKey(),
   ownerId: int("ownerId").notNull(),
+  workspaceId: int("workspaceId").references(() => workspaces.id, { onDelete: "set null" }),
   slug: varchar("slug", { length: 80 }).notNull().unique(),
   displayName: varchar("displayName", { length: 140 }).notNull(),
   title: varchar("title", { length: 180 }),
@@ -28,10 +29,14 @@ export const profiles = mysqlTable("profiles", {
   website: text("website"),
   location: varchar("location", { length: 160 }),
   language: mysqlEnum("language", ["en", "fr", "ar"]).default("en").notNull(),
+  theme: json("theme").$type<{ primaryColor?: string; backgroundColor?: string; accentColor?: string }>(),
   status: mysqlEnum("status", ["draft", "active", "paused"]).default("draft").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-});
+}, table => [
+  index("profiles_workspace_idx").on(table.workspaceId),
+  index("profiles_owner_idx").on(table.ownerId),
+]);
 
 export const demoProfileSettings = mysqlTable("demo_profile_settings", {
   id: int("id").autoincrement().primaryKey(),
@@ -50,6 +55,114 @@ export const profileLinks = mysqlTable("profile_links", {
   sortOrder: int("sortOrder").default(0).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
+
+export const organizations = mysqlTable("organizations", {
+  id: int("id").autoincrement().primaryKey(),
+  name: varchar("name", { length: 140 }).notNull(),
+  slug: varchar("slug", { length: 100 }).notNull().unique(),
+  createdBy: int("createdBy").notNull().references(() => users.id, { onDelete: "restrict" }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export const workspaces = mysqlTable("workspaces", {
+  id: int("id").autoincrement().primaryKey(),
+  organizationId: int("organizationId").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+  name: varchar("name", { length: 140 }).notNull(),
+  slug: varchar("slug", { length: 100 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => [uniqueIndex("workspaces_organization_slug_unique").on(table.organizationId, table.slug)]);
+
+export const workspaceMembers = mysqlTable("workspace_members", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  roleKey: varchar("roleKey", { length: 40 }).notNull().default("editor"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, table => [
+  uniqueIndex("workspace_members_workspace_user_unique").on(table.workspaceId, table.userId),
+  index("workspace_members_user_idx").on(table.userId),
+]);
+
+export const roles = mysqlTable("roles", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  roleKey: varchar("roleKey", { length: 40 }).notNull(),
+  name: varchar("name", { length: 80 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, table => [uniqueIndex("roles_workspace_key_unique").on(table.workspaceId, table.roleKey)]);
+
+export const permissions = mysqlTable("permissions", {
+  id: int("id").autoincrement().primaryKey(),
+  permissionKey: varchar("permissionKey", { length: 80 }).notNull().unique(),
+  description: varchar("description", { length: 180 }).notNull(),
+});
+
+export const rolePermissions = mysqlTable("role_permissions", {
+  id: int("id").autoincrement().primaryKey(),
+  roleId: int("roleId").notNull().references(() => roles.id, { onDelete: "cascade" }),
+  permissionId: int("permissionId").notNull().references(() => permissions.id, { onDelete: "cascade" }),
+}, table => [uniqueIndex("role_permissions_role_permission_unique").on(table.roleId, table.permissionId)]);
+
+export const cardItems = mysqlTable("card_items", {
+  id: int("id").autoincrement().primaryKey(),
+  profileId: int("profileId").notNull().references(() => profiles.id, { onDelete: "cascade" }),
+  kind: mysqlEnum("kind", ["section", "link", "contact", "action"]).notNull().default("link"),
+  label: varchar("label", { length: 120 }).notNull(),
+  url: text("url"),
+  description: text("description"),
+  icon: varchar("icon", { length: 40 }),
+  sortOrder: int("sortOrder").default(0).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => [index("card_items_profile_sort_idx").on(table.profileId, table.sortOrder)]);
+
+export const cardMedia = mysqlTable("card_media", {
+  id: int("id").autoincrement().primaryKey(),
+  profileId: int("profileId").notNull().references(() => profiles.id, { onDelete: "cascade" }),
+  mediaType: mysqlEnum("mediaType", ["avatar", "cover", "image", "video"]).notNull(),
+  url: text("url").notNull(),
+  altText: varchar("altText", { length: 180 }),
+  sortOrder: int("sortOrder").default(0).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, table => [index("card_media_profile_sort_idx").on(table.profileId, table.sortOrder)]);
+
+export const cardInquiries = mysqlTable("card_inquiries", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").references(() => workspaces.id, { onDelete: "set null" }),
+  profileId: int("profileId").notNull().references(() => profiles.id, { onDelete: "cascade" }),
+  inquiryType: mysqlEnum("inquiryType", ["contact", "order"]).notNull().default("contact"),
+  customerName: varchar("customerName", { length: 140 }).notNull(),
+  customerEmail: varchar("customerEmail", { length: 320 }),
+  customerPhone: varchar("customerPhone", { length: 40 }),
+  message: text("message"),
+  details: json("details").$type<Record<string, string | number | boolean | null>>(),
+  status: mysqlEnum("status", ["new", "in_progress", "closed", "cancelled"]).default("new").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => [index("card_inquiries_workspace_created_idx").on(table.workspaceId, table.createdAt)]);
+
+export const auditLogs = mysqlTable("audit_logs", {
+  id: int("id").autoincrement().primaryKey(),
+  organizationId: int("organizationId").references(() => organizations.id, { onDelete: "set null" }),
+  workspaceId: int("workspaceId").references(() => workspaces.id, { onDelete: "set null" }),
+  userId: int("userId").references(() => users.id, { onDelete: "set null" }),
+  action: varchar("action", { length: 100 }).notNull(),
+  entityType: varchar("entityType", { length: 80 }).notNull(),
+  entityId: varchar("entityId", { length: 80 }),
+  metadata: json("metadata").$type<Record<string, string | number | boolean | null>>(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, table => [index("audit_logs_workspace_created_idx").on(table.workspaceId, table.createdAt)]);
+
+export const usageLogs = mysqlTable("usage_logs", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  profileId: int("profileId").references(() => profiles.id, { onDelete: "set null" }),
+  metric: varchar("metric", { length: 80 }).notNull(),
+  quantity: int("quantity").default(1).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, table => [index("usage_logs_workspace_created_idx").on(table.workspaceId, table.createdAt)]);
 
 export const teams = mysqlTable("teams", {
   id: int("id").autoincrement().primaryKey(),
@@ -139,6 +252,10 @@ export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
 export type Profile = typeof profiles.$inferSelect;
 export type InsertProfile = typeof profiles.$inferInsert;
+export type Organization = typeof organizations.$inferSelect;
+export type Workspace = typeof workspaces.$inferSelect;
+export type WorkspaceMember = typeof workspaceMembers.$inferSelect;
+export type CardItem = typeof cardItems.$inferSelect;
 export type Lead = typeof leads.$inferSelect;
 export type Offer = typeof offers.$inferSelect;
 export type InsertOffer = typeof offers.$inferInsert;

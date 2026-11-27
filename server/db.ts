@@ -1,6 +1,6 @@
-import { and, desc, eq, gte } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, or, sum } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertOffer, InsertUser, User, demoProfileSettings, leads, offerEvents, offers, packRequests, profileLinks, profiles, scanEvents, smartCodes, users } from "../drizzle/schema";
+import { InsertOffer, InsertProfile, InsertUser, User, auditLogs, cardInquiries, cardItems, cardMedia, demoProfileSettings, leads, offerEvents, offers, packRequests, permissions, profileLinks, profiles, rolePermissions, roles, scanEvents, smartCodes, usageLogs, users, workspaceMembers, workspaces, organizations } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -43,7 +43,15 @@ export async function getPublicProfile(slug: string) {
   const profile = profileResult[0];
   if (!profile || profile.status !== "active") return undefined;
   const links = await db.select().from(profileLinks).where(eq(profileLinks.profileId, profile.id)).orderBy(profileLinks.sortOrder);
-  return { profile, links };
+  const items = await db.select().from(cardItems).where(eq(cardItems.profileId, profile.id)).orderBy(cardItems.sortOrder);
+  const media = await db.select().from(cardMedia).where(eq(cardMedia.profileId, profile.id)).orderBy(cardMedia.sortOrder);
+  return { profile, links, items, media };
+}
+
+export async function getPublicProfileById(profileId: number) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  const result = await db.select().from(profiles).where(and(eq(profiles.id, profileId), eq(profiles.status, "active"))).limit(1);
+  return result[0];
 }
 
 export async function getDemoProfileImage(slug: string) {
@@ -65,7 +73,337 @@ export async function removeDemoProfileImage(slug: string) {
 
 export async function listProfilesForOwner(ownerId: number) {
   const db = await getDb(); if (!db) return [];
-  return db.select().from(profiles).where(eq(profiles.ownerId, ownerId)).orderBy(desc(profiles.updatedAt));
+  const memberships = await db.select({ workspaceId: workspaceMembers.workspaceId }).from(workspaceMembers).where(eq(workspaceMembers.userId, ownerId));
+  const workspaceIds = memberships.map(member => member.workspaceId);
+  const ownershipFilter = and(eq(profiles.ownerId, ownerId), isNull(profiles.workspaceId));
+  const filter = workspaceIds.length ? or(ownershipFilter, inArray(profiles.workspaceId, workspaceIds)) : ownershipFilter;
+  return db.select().from(profiles).where(filter).orderBy(desc(profiles.updatedAt));
+}
+
+const WORKSPACE_PERMISSIONS = [
+  ["workspace.read", "View workspace information"],
+  ["members.manage", "Manage workspace members"],
+  ["cards.write", "Create and edit business cards"],
+  ["cards.publish", "Publish and unpublish business cards"],
+  ["inquiries.read", "View contact and order inquiries"],
+] as const;
+
+const ROLE_PERMISSION_KEYS: Record<string, readonly string[]> = {
+  owner: WORKSPACE_PERMISSIONS.map(([key]) => key),
+  admin: WORKSPACE_PERMISSIONS.map(([key]) => key),
+  editor: ["workspace.read", "cards.write", "inquiries.read"],
+  viewer: ["workspace.read"],
+};
+
+export async function listWorkspacesForUser(userId: number) {
+  const db = await getDb(); if (!db) return [];
+  return db.select({
+    id: workspaces.id,
+    organizationId: workspaces.organizationId,
+    name: workspaces.name,
+    slug: workspaces.slug,
+    roleKey: workspaceMembers.roleKey,
+  }).from(workspaceMembers)
+    .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
+    .where(eq(workspaceMembers.userId, userId))
+    .orderBy(workspaces.name);
+}
+
+export async function getWorkspaceAnalytics(workspaceId: number) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const rows = await db.select({ metric: usageLogs.metric, total: sum(usageLogs.quantity) }).from(usageLogs)
+    .where(and(eq(usageLogs.workspaceId, workspaceId), gte(usageLogs.createdAt, since)))
+    .groupBy(usageLogs.metric);
+  const totals = new Map(rows.map(row => [row.metric, Number(row.total ?? 0)]));
+  return {
+    views: totals.get("profile.view") ?? 0,
+    clicks: totals.get("profile.click") ?? 0,
+    inquiries: totals.get("profile.lead") ?? 0,
+  };
+}
+
+export async function getWorkspaceRole(userId: number, workspaceId: number) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  const result = await db.select({ roleKey: workspaceMembers.roleKey }).from(workspaceMembers)
+    .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId))).limit(1);
+  return result[0]?.roleKey;
+}
+
+export async function hasWorkspacePermission(userId: number, workspaceId: number, permissionKey: string) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  const result = await db.select({ id: permissions.id }).from(workspaceMembers)
+    .innerJoin(roles, and(eq(roles.workspaceId, workspaceMembers.workspaceId), eq(roles.roleKey, workspaceMembers.roleKey)))
+    .innerJoin(rolePermissions, eq(rolePermissions.roleId, roles.id))
+    .innerJoin(permissions, eq(rolePermissions.permissionId, permissions.id))
+    .where(and(
+      eq(workspaceMembers.userId, userId),
+      eq(workspaceMembers.workspaceId, workspaceId),
+      eq(permissions.permissionKey, permissionKey),
+    ))
+    .limit(1);
+  return Boolean(result[0]);
+}
+
+export async function updateWorkspaceForUser(workspaceId: number, userId: number, name: string) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  return db.transaction(async tx => {
+    const result = await tx.select({ organizationId: workspaces.organizationId }).from(workspaces).where(eq(workspaces.id, workspaceId)).limit(1);
+    const workspace = result[0];
+    if (!workspace) return false;
+    await tx.update(workspaces).set({ name }).where(eq(workspaces.id, workspaceId));
+    await tx.update(organizations).set({ name }).where(eq(organizations.id, workspace.organizationId));
+    await tx.insert(auditLogs).values({ organizationId: workspace.organizationId, workspaceId, userId, action: "workspace.updated", entityType: "workspace", entityId: String(workspaceId) });
+    return true;
+  });
+}
+
+export async function deleteWorkspaceForUser(workspaceId: number, userId: number) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  return db.transaction(async tx => {
+    const result = await tx.select({ organizationId: workspaces.organizationId }).from(workspaces).where(eq(workspaces.id, workspaceId)).limit(1);
+    const workspace = result[0];
+    if (!workspace) return false;
+    await tx.insert(auditLogs).values({ organizationId: workspace.organizationId, workspaceId, userId, action: "workspace.deleted", entityType: "workspace", entityId: String(workspaceId) });
+    const cardRows = await tx.select({ id: profiles.id }).from(profiles).where(eq(profiles.workspaceId, workspaceId));
+    for (const card of cardRows) {
+      await tx.delete(leads).where(eq(leads.profileId, card.id));
+      await tx.delete(profileLinks).where(eq(profileLinks.profileId, card.id));
+      await tx.delete(profiles).where(eq(profiles.id, card.id));
+    }
+    await tx.delete(workspaces).where(eq(workspaces.id, workspaceId));
+    const remaining = await tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.organizationId, workspace.organizationId)).limit(1);
+    if (!remaining.length) await tx.delete(organizations).where(eq(organizations.id, workspace.organizationId));
+    return true;
+  });
+}
+
+export async function listWorkspaceMembers(workspaceId: number) {
+  const db = await getDb(); if (!db) return [];
+  return db.select({
+    userId: users.id,
+    name: users.name,
+    email: users.email,
+    roleKey: workspaceMembers.roleKey,
+    joinedAt: workspaceMembers.createdAt,
+  }).from(workspaceMembers)
+    .innerJoin(users, eq(workspaceMembers.userId, users.id))
+    .where(eq(workspaceMembers.workspaceId, workspaceId))
+    .orderBy(workspaceMembers.createdAt);
+}
+
+export async function addWorkspaceMemberByEmail(workspaceId: number, actorId: number, email: string) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  const result = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
+  const user = result[0];
+  if (!user) return null;
+  const memberResult = await db.select({ roleKey: workspaceMembers.roleKey }).from(workspaceMembers)
+    .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, user.id))).limit(1);
+  if (memberResult[0]) return { userId: user.id, roleKey: memberResult[0].roleKey, duplicate: true as const };
+  await db.insert(workspaceMembers).values({ workspaceId, userId: user.id, roleKey: "editor" });
+  await db.insert(auditLogs).values({ workspaceId, userId: actorId, action: "workspace.member_added", entityType: "user", entityId: String(user.id) });
+  return { userId: user.id, roleKey: "editor" as const, duplicate: false as const };
+}
+
+export async function setWorkspaceMemberRole(workspaceId: number, actorId: number, userId: number, roleKey: "admin" | "editor" | "viewer") {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  const member = await db.select({ roleKey: workspaceMembers.roleKey }).from(workspaceMembers)
+    .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId))).limit(1);
+  if (!member[0] || member[0].roleKey === "owner") return false;
+  if (member[0].roleKey === roleKey) return true;
+  const result = await db.update(workspaceMembers).set({ roleKey }).where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId), inArray(workspaceMembers.roleKey, ["admin", "editor", "viewer"])));
+  if (!result[0].affectedRows) return false;
+  await db.insert(auditLogs).values({ workspaceId, userId: actorId, action: "workspace.member_role_changed", entityType: "user", entityId: String(userId), metadata: { roleKey } });
+  return true;
+}
+
+export async function removeWorkspaceMember(workspaceId: number, actorId: number, userId: number) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  const result = await db.delete(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId), inArray(workspaceMembers.roleKey, ["admin", "editor", "viewer"])));
+  if (!result[0].affectedRows) return false;
+  await db.insert(auditLogs).values({ workspaceId, userId: actorId, action: "workspace.member_removed", entityType: "user", entityId: String(userId) });
+  return true;
+}
+
+export async function createWorkspaceForUser(userId: number, name: string) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  const baseSlug = name.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 70) || "workspace";
+  const slug = `${baseSlug}-${userId}-${Date.now().toString(36)}`;
+  return db.transaction(async tx => {
+    const orgResult = await tx.insert(organizations).values({ name, slug, createdBy: userId });
+    const organizationId = Number(orgResult[0].insertId);
+    const workspaceResult = await tx.insert(workspaces).values({ organizationId, name, slug: baseSlug });
+    const workspaceId = Number(workspaceResult[0].insertId);
+    await tx.insert(workspaceMembers).values({ workspaceId, userId, roleKey: "owner" });
+    await tx.insert(roles).values([
+      { workspaceId, roleKey: "owner", name: "Owner" },
+      { workspaceId, roleKey: "admin", name: "Administrator" },
+      { workspaceId, roleKey: "editor", name: "Editor" },
+      { workspaceId, roleKey: "viewer", name: "Viewer" },
+    ]);
+    const workspaceRoles = await tx.select({ id: roles.id, roleKey: roles.roleKey }).from(roles).where(eq(roles.workspaceId, workspaceId));
+    const workspacePermissions = await tx.select({ id: permissions.id, permissionKey: permissions.permissionKey }).from(permissions).where(inArray(permissions.permissionKey, WORKSPACE_PERMISSIONS.map(([key]) => key)));
+    const permissionIdsByKey = new Map(workspacePermissions.map(permission => [permission.permissionKey, permission.id]));
+    const mappings = workspaceRoles.flatMap(role => ROLE_PERMISSION_KEYS[role.roleKey]
+      .map(permissionKey => permissionIdsByKey.get(permissionKey))
+      .filter((permissionId): permissionId is number => permissionId !== undefined)
+      .map(permissionId => ({ roleId: role.id, permissionId })));
+    if (mappings.length) await tx.insert(rolePermissions).values(mappings);
+    await tx.insert(auditLogs).values({ organizationId, workspaceId, userId, action: "workspace.created", entityType: "workspace", entityId: String(workspaceId) });
+    return { id: workspaceId, organizationId, name, slug: baseSlug, roleKey: "owner" };
+  });
+}
+
+export async function listProfilesInWorkspace(workspaceId: number) {
+  const db = await getDb(); if (!db) return [];
+  return db.select().from(profiles).where(eq(profiles.workspaceId, workspaceId)).orderBy(desc(profiles.updatedAt));
+}
+
+export async function createWorkspaceProfile(ownerId: number, workspaceId: number, input: Omit<InsertProfile, "ownerId" | "workspaceId">) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  return db.transaction(async tx => {
+    const result = await tx.insert(profiles).values({ ...input, ownerId, workspaceId });
+    const id = Number(result[0].insertId);
+    await tx.insert(auditLogs).values({ workspaceId, userId: ownerId, action: "card.created", entityType: "profile", entityId: String(id) });
+    return (await tx.select().from(profiles).where(eq(profiles.id, id)).limit(1))[0];
+  });
+}
+
+export async function getProfileInWorkspace(profileId: number, workspaceId: number) {
+  const db = await getDb(); if (!db) return undefined;
+  const result = await db.select().from(profiles).where(and(eq(profiles.id, profileId), eq(profiles.workspaceId, workspaceId))).limit(1);
+  return result[0];
+}
+
+export async function updateWorkspaceProfile(profileId: number, workspaceId: number, userId: number, input: Partial<Omit<InsertProfile, "id" | "ownerId" | "workspaceId" | "createdAt">>) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  await db.transaction(async tx => {
+    await tx.update(profiles).set(input).where(and(eq(profiles.id, profileId), eq(profiles.workspaceId, workspaceId)));
+    await tx.insert(auditLogs).values({ workspaceId, userId, action: input.status === "active" ? "card.published" : "card.updated", entityType: "profile", entityId: String(profileId) });
+  });
+  return getProfileInWorkspace(profileId, workspaceId);
+}
+
+export async function deleteWorkspaceProfile(profileId: number, workspaceId: number, userId: number) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  return db.transaction(async tx => {
+    const result = await tx.select({ id: profiles.id }).from(profiles).where(and(eq(profiles.id, profileId), eq(profiles.workspaceId, workspaceId))).limit(1);
+    if (!result[0]) return false;
+    await tx.insert(auditLogs).values({ workspaceId, userId, action: "card.deleted", entityType: "profile", entityId: String(profileId) });
+    await tx.delete(leads).where(eq(leads.profileId, profileId));
+    await tx.delete(profileLinks).where(eq(profileLinks.profileId, profileId));
+    await tx.delete(profiles).where(and(eq(profiles.id, profileId), eq(profiles.workspaceId, workspaceId)));
+    return true;
+  });
+}
+
+export async function listCardItems(profileId: number) {
+  const db = await getDb(); if (!db) return [];
+  return db.select().from(cardItems).where(eq(cardItems.profileId, profileId)).orderBy(cardItems.sortOrder);
+}
+
+export async function listCardMedia(profileId: number) {
+  const db = await getDb(); if (!db) return [];
+  return db.select().from(cardMedia).where(eq(cardMedia.profileId, profileId)).orderBy(cardMedia.sortOrder);
+}
+
+export async function createCardMedia(profileId: number, workspaceId: number, userId: number, input: Omit<typeof cardMedia.$inferInsert, "id" | "profileId" | "createdAt">) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  return db.transaction(async tx => {
+    const result = await tx.insert(cardMedia).values({ ...input, profileId });
+    const id = Number(result[0].insertId);
+    if (input.mediaType === "avatar" || input.mediaType === "cover") {
+      await tx.update(profiles).set(input.mediaType === "avatar" ? { avatarUrl: input.url } : { coverUrl: input.url }).where(eq(profiles.id, profileId));
+    }
+    await tx.insert(auditLogs).values({ workspaceId, userId, action: "card.media_created", entityType: "card_media", entityId: String(id) });
+    return (await tx.select().from(cardMedia).where(eq(cardMedia.id, id)).limit(1))[0];
+  });
+}
+
+export async function updateCardMedia(profileId: number, mediaId: number, workspaceId: number, userId: number, input: Partial<Pick<typeof cardMedia.$inferInsert, "url" | "altText" | "sortOrder">>) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  return db.transaction(async tx => {
+    const media = await tx.select().from(cardMedia).where(and(eq(cardMedia.id, mediaId), eq(cardMedia.profileId, profileId))).limit(1);
+    if (!media[0]) return false;
+    await tx.update(cardMedia).set(input).where(and(eq(cardMedia.id, mediaId), eq(cardMedia.profileId, profileId)));
+    if ((media[0].mediaType === "avatar" || media[0].mediaType === "cover") && input.url) {
+      await tx.update(profiles).set(media[0].mediaType === "avatar" ? { avatarUrl: input.url } : { coverUrl: input.url }).where(eq(profiles.id, profileId));
+    }
+    await tx.insert(auditLogs).values({ workspaceId, userId, action: "card.media_updated", entityType: "card_media", entityId: String(mediaId) });
+    return true;
+  });
+}
+
+export async function deleteCardMedia(profileId: number, mediaId: number, workspaceId: number, userId: number) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  return db.transaction(async tx => {
+    const media = await tx.select().from(cardMedia).where(and(eq(cardMedia.id, mediaId), eq(cardMedia.profileId, profileId))).limit(1);
+    if (!media[0]) return false;
+    if (media[0].mediaType === "avatar") await tx.update(profiles).set({ avatarUrl: null }).where(and(eq(profiles.id, profileId), eq(profiles.avatarUrl, media[0].url)));
+    if (media[0].mediaType === "cover") await tx.update(profiles).set({ coverUrl: null }).where(and(eq(profiles.id, profileId), eq(profiles.coverUrl, media[0].url)));
+    await tx.delete(cardMedia).where(and(eq(cardMedia.id, mediaId), eq(cardMedia.profileId, profileId)));
+    await tx.insert(auditLogs).values({ workspaceId, userId, action: "card.media_deleted", entityType: "card_media", entityId: String(mediaId) });
+    return true;
+  });
+}
+
+export async function createCardItem(profileId: number, workspaceId: number, userId: number, input: Omit<typeof cardItems.$inferInsert, "id" | "profileId" | "createdAt" | "updatedAt">) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  return db.transaction(async tx => {
+    const result = await tx.insert(cardItems).values({ ...input, profileId });
+    const id = Number(result[0].insertId);
+    await tx.insert(auditLogs).values({ workspaceId, userId, action: "card.item_created", entityType: "card_item", entityId: String(id) });
+    return (await tx.select().from(cardItems).where(eq(cardItems.id, id)).limit(1))[0];
+  });
+}
+
+export async function updateCardItem(profileId: number, itemId: number, workspaceId: number, userId: number, input: Partial<Pick<typeof cardItems.$inferInsert, "label" | "url" | "description" | "icon" | "sortOrder" | "kind">>) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  return db.transaction(async tx => {
+    const item = await tx.select({ id: cardItems.id }).from(cardItems).where(and(eq(cardItems.profileId, profileId), eq(cardItems.id, itemId))).limit(1);
+    if (!item[0]) return false;
+    await tx.update(cardItems).set(input).where(and(eq(cardItems.profileId, profileId), eq(cardItems.id, itemId)));
+    await tx.insert(auditLogs).values({ workspaceId, userId, action: "card.item_updated", entityType: "card_item", entityId: String(itemId) });
+    return true;
+  });
+}
+
+export async function deleteCardItem(profileId: number, itemId: number, workspaceId: number, userId: number) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  return db.transaction(async tx => {
+    const item = await tx.select({ id: cardItems.id }).from(cardItems).where(and(eq(cardItems.profileId, profileId), eq(cardItems.id, itemId))).limit(1);
+    if (!item[0]) return false;
+    await tx.delete(cardItems).where(and(eq(cardItems.profileId, profileId), eq(cardItems.id, itemId)));
+    await tx.insert(auditLogs).values({ workspaceId, userId, action: "card.item_deleted", entityType: "card_item", entityId: String(itemId) });
+    return true;
+  });
+}
+
+export async function createCardInquiry(input: { workspaceId: number | null; profileId: number; inquiryType: "contact" | "order"; customerName: string; customerEmail?: string | null; customerPhone?: string | null; message?: string | null; details?: Record<string, string | number | boolean | null> }) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  return db.transaction(async tx => {
+    const result = await tx.insert(cardInquiries).values(input);
+    const id = Number(result[0].insertId);
+    await tx.insert(auditLogs).values({ workspaceId: input.workspaceId, action: "inquiry.created", entityType: input.inquiryType, entityId: String(id) });
+    return id;
+  });
+}
+
+export async function listInquiriesForWorkspace(workspaceId: number) {
+  const db = await getDb(); if (!db) return [];
+  return db.select().from(cardInquiries).where(eq(cardInquiries.workspaceId, workspaceId)).orderBy(desc(cardInquiries.createdAt)).limit(200);
+}
+
+export async function setCardInquiryStatus(workspaceId: number, inquiryId: number, status: "new" | "in_progress" | "closed" | "cancelled") {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  return db.transaction(async tx => {
+    const inquiry = await tx.select({ status: cardInquiries.status }).from(cardInquiries).where(and(eq(cardInquiries.workspaceId, workspaceId), eq(cardInquiries.id, inquiryId))).limit(1);
+    if (!inquiry[0]) return false;
+    if (inquiry[0].status === status) return true;
+    await tx.update(cardInquiries).set({ status }).where(and(eq(cardInquiries.workspaceId, workspaceId), eq(cardInquiries.id, inquiryId)));
+    await tx.insert(auditLogs).values({ workspaceId, action: "inquiry.status_changed", entityType: "inquiry", entityId: String(inquiryId), metadata: { status } });
+    return true;
+  });
 }
 
 export async function createLead(input: { profileId: number; name: string; email: string; message: string }) {
@@ -76,7 +414,12 @@ export async function createLead(input: { profileId: number; name: string; email
 
 export async function addScanEvent(input: { profileId: number; eventType: "view" | "nfc" | "qr" | "click" | "lead"; target?: string; userAgent?: string }) {
   const db = await getDb(); if (!db) return;
-  await db.insert(scanEvents).values(input);
+  await db.transaction(async tx => {
+    await tx.insert(scanEvents).values(input);
+    const result = await tx.select({ workspaceId: profiles.workspaceId }).from(profiles).where(eq(profiles.id, input.profileId)).limit(1);
+    const workspaceId = result[0]?.workspaceId;
+    if (workspaceId) await tx.insert(usageLogs).values({ workspaceId, profileId: input.profileId, metric: `profile.${input.eventType}` });
+  });
 }
 
 export async function getOfferBySlug(slug: string) {

@@ -24,6 +24,8 @@ type ProfileData = {
   whatsapp: string;
   avatarUrl?: string;
   links?: Array<{ id: number; label: string; url: string }>;
+  items?: Array<{ id: number; kind: string; label: string; url?: string }>;
+  media?: Array<{ id: number; mediaType: string; url: string; altText?: string | null }>;
   messengerUrl?: string;
   website?: string;
   websiteLabel?: string;
@@ -62,6 +64,14 @@ function isExternalUrl(value: string) {
   }
 }
 
+function isSafeMediaUrl(value: string) {
+  return (/^https:\/\//i.test(value) && isExternalUrl(value)) || (value.startsWith("/manus-storage/") && !value.includes(".."));
+}
+
+function safeHexColor(value: string | undefined) {
+  return value && /^#[0-9a-f]{6}$/i.test(value) ? value : undefined;
+}
+
 const karim: ProfileData = {
   initials: "KB", category: "CREATIVE STUDIO · ALGIERS", name: "Karim Bensalem", role: "Brand designer & founder at Studio K", bio: "I help ambitious Algerian brands look as good as the work behind them.", phone: "213550000000", phoneDisplay: "+213 550 000 000", email: "hello@studiok.dz", location: "Hydra, Algiers", address: "Hydra, Algiers", mapUrl: "https://maps.google.com/?q=Hydra+Algiers", whatsapp: "213550000000", website: "https://karimbensalem.com", websiteLabel: "karimbensalem.com", details: [], services: [{ label: "Brand identity", value: "from 120,000 DZD" }, { label: "Digital experience", value: "from 180,000 DZD" }, { label: "Creative direction", value: "Let's talk" }]
 };
@@ -79,6 +89,12 @@ export default function Profile() {
   const isKarim = slug === "karim";
   const storedProfileQuery = trpc.profiles.publicBySlug.useQuery({ slug }, { enabled: !isWiam && !isKarim, networkMode: "always" });
   const profileImageQuery = trpc.profileImages.bySlug.useQuery({ slug }, { enabled: isWiam, networkMode: "always" });
+  const createInquiry = trpc.cardInquiries.create.useMutation({
+    onError: error => toast.error(error.message),
+  });
+  const trackProfile = trpc.profiles.track.useMutation({
+    onError: error => toast.error(error.message),
+  });
   const storedProfile = storedProfileQuery.data?.profile;
   const storedLinks = storedProfileQuery.data?.links ?? [];
   const rawPhone = storedProfile?.whatsapp || storedProfile?.phone || "";
@@ -98,14 +114,23 @@ export default function Profile() {
     location: storedProfile.location || "",
     address: storedProfile.location || "",
     mapUrl: storedProfile.location ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(storedProfile.location)}` : "",
-    avatarUrl: storedProfile.avatarUrl || "",
+    avatarUrl: storedProfile.avatarUrl && isSafeMediaUrl(storedProfile.avatarUrl) ? storedProfile.avatarUrl : "",
     website: storedProfile.website && isExternalUrl(storedProfile.website) ? storedProfile.website : undefined,
     websiteLabel: storedProfile.website && isExternalUrl(storedProfile.website) ? storedProfile.website : undefined,
     links: storedLinks.filter(link => isExternalUrl(link.url)).map(link => ({ id: link.id, label: link.label, url: link.url })),
+    items: storedProfileQuery.data?.items.reduce<NonNullable<ProfileData["items"]>>((items, item) => {
+      if (item.kind === "section") items.push({ id: item.id, kind: item.kind, label: item.label });
+      else if (item.kind === "link" && item.url && isExternalUrl(item.url)) items.push({ id: item.id, kind: item.kind, label: item.label, url: item.url });
+      return items;
+    }, []) ?? [],
+    media: storedProfileQuery.data?.media.filter(media => isSafeMediaUrl(media.url)).map(media => ({ id: media.id, mediaType: media.mediaType, url: media.url, altText: media.altText })) ?? [],
     details: [],
     services: [],
   } : null;
   const profileImage = isWiam ? profileImageQuery.data?.avatarUrl || "" : data?.avatarUrl || "";
+  const profileTheme = storedProfile?.theme;
+  const primaryColor = safeHexColor(profileTheme?.primaryColor);
+  const backgroundColor = safeHexColor(profileTheme?.backgroundColor);
 
   if (!isWiam && !isKarim && storedProfileQuery.isLoading) {
     return <div className="public-profile-page"><main className="profile-status"><h1>Loading profile…</h1></main></div>;
@@ -117,13 +142,18 @@ export default function Profile() {
 
   const profileUrl = `${PUBLIC_BASE_URL}/p/${slug}`;
   const preventExternalWhenOffline = (event: MouseEvent<HTMLDivElement>) => {
-    if (navigator.onLine) return;
     const target = event.target;
     if (!(target instanceof Element)) return;
     const anchor = target.closest("a[href]");
-    if (!(anchor instanceof HTMLAnchorElement) || !/^https?:$/.test(new URL(anchor.href).protocol)) return;
-    event.preventDefault();
-    toast.info(offlineCopy[locale].externalAction);
+    if (!(anchor instanceof HTMLAnchorElement)) return;
+    const url = new URL(anchor.href);
+    const externalWebLink = url.origin !== window.location.origin && /^https?:$/.test(url.protocol);
+    if (!navigator.onLine && externalWebLink) {
+      event.preventDefault();
+      toast.info(offlineCopy[locale].externalAction);
+      return;
+    }
+    if (navigator.onLine && storedProfile) trackProfile.mutate({ profileId: storedProfile.id, eventType: "click", target: anchor.getAttribute("href")?.slice(0, 80) });
   };
   const whatsappNumber = toWhatsAppNumber(data.whatsapp || data.phone);
   const telephoneNumber = toTelephoneNumber(data.phone);
@@ -169,20 +199,30 @@ export default function Profile() {
     const phone = String(form.get("phone") || "").trim();
     const message = String(form.get("message") || "").trim();
     const text = `Hello ${data.name}, my name is ${name}. My phone number is ${phone}. ${message}`;
+    if (storedProfile) createInquiry.mutate({
+      profileId: storedProfile.id,
+      inquiryType: "contact",
+      customerName: name,
+      customerPhone: phone,
+      message,
+    });
     setWhatsappUrl(`https://wa.me/${whatsappNumber}?text=${encodeURIComponent(text)}`);
   };
 
   return <div className="public-profile-page" onClick={preventExternalWhenOffline}>
     <div className="profile-nav"><Link href="/" className="brand"><span className="profile-brand-mark">⌁</span><span>TAP<span>DZ</span></span></Link><LanguageSwitcher /><Link href="/" className="back-link"><ArrowLeft size={15} /> TapDZ home</Link></div>
     <main className="public-profile-shell">
-      <section className="public-profile-card">
-        <div className="public-cover" />
+      <section className="public-profile-card" style={backgroundColor ? { backgroundColor } : undefined}>
+        <div className="public-cover" style={primaryColor ? { background: `linear-gradient(135deg, ${primaryColor}, #162839)` } : undefined}>
+          {storedProfile?.coverUrl && isSafeMediaUrl(storedProfile.coverUrl) && <img className="public-cover-image" src={storedProfile.coverUrl} alt="" />}
+        </div>
         <div className="public-card-content">
           <div className="public-head"><div className="avatar avatar-public">{profileImage ? <img src={profileImage} alt={`${data.name} profile`} /> : data.initials}</div><button className="icon-button" onClick={() => void shareProfile()} aria-label="Share profile"><Share2 size={18} /></button></div>
           <span className="eyebrow">{data.category}</span><h1>{data.name} <span className="verified-badge"><Check size={12} /></span></h1><p className="public-role">{data.role}</p><p className="public-bio">{data.bio}</p>
           <div className="public-primary-actions">{whatsappNumber && <a href={`https://wa.me/${whatsappNumber}`} target="_blank" rel="noreferrer"><MessageCircle size={18} /> WhatsApp</a>}{data.phone && <a className="outline" href={`tel:${telephoneNumber}`}><Phone size={17} /> Call</a>}</div>
           <button className="save-contact" onClick={downloadVCard}><ContactRound size={16} /> Save contact</button>
-          <div className="profile-detail-list">{data.website && <a href={data.website} target="_blank" rel="noreferrer"><Globe2 size={17} /> {data.websiteLabel}</a>}{data.phone && <a href={`tel:${telephoneNumber}`}><Phone size={17} /> {data.phoneDisplay}</a>}{data.email && <a href={`mailto:${data.email}`}><Mail size={17} /> {data.email}</a>}{data.mapUrl && <a href={data.mapUrl} target="_blank" rel="noreferrer"><MapPin size={17} /> {data.address}</a>}{data.links?.map(link => <a href={link.url} key={link.id} target="_blank" rel="noreferrer"><Globe2 size={17} /> {link.label}</a>)}{data.messengerUrl && <a href={data.messengerUrl} target="_blank" rel="noreferrer"><MessageCircle size={17} /> Facebook · Bogota</a>}</div>
+          <div className="profile-detail-list">{data.website && <a href={data.website} target="_blank" rel="noreferrer"><Globe2 size={17} /> {data.websiteLabel}</a>}{data.phone && <a href={`tel:${telephoneNumber}`}><Phone size={17} /> {data.phoneDisplay}</a>}{data.email && <a href={`mailto:${data.email}`}><Mail size={17} /> {data.email}</a>}{data.mapUrl && <a href={data.mapUrl} target="_blank" rel="noreferrer"><MapPin size={17} /> {data.address}</a>}{data.links?.map(link => <a href={link.url} key={`legacy-${link.id}`} target="_blank" rel="noreferrer"><Globe2 size={17} /> {link.label}</a>)}{data.items?.map(item => item.kind === "section" ? <strong className="public-link-section" key={`item-${item.id}`}>{item.label}</strong> : item.url ? <a href={item.url} key={`item-${item.id}`} target="_blank" rel="noreferrer"><Globe2 size={17} /> {item.label}</a> : null)}{data.messengerUrl && <a href={data.messengerUrl} target="_blank" rel="noreferrer"><MessageCircle size={17} /> Facebook · Bogota</a>}</div>
+          {data.media?.some(media => media.mediaType === "image" || media.mediaType === "video") && <div className="public-media-gallery">{data.media.filter(media => media.mediaType === "image" || media.mediaType === "video").map(media => media.mediaType === "image" ? <img key={media.id} src={media.url} alt={media.altText || data.name} loading="lazy" /> : <a key={media.id} href={media.url} target="_blank" rel="noreferrer">{media.altText || "View video"}</a>)}</div>}
           {(data.messengerUrl || whatsappNumber) && <div className="social-row"><a href={data.messengerUrl || "#message"} target={data.messengerUrl ? "_blank" : undefined} rel="noreferrer" aria-label={isWiam ? "Facebook" : "Messenger"}><MessageCircle size={18} /></a></div>}
         </div>
       </section>
