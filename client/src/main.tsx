@@ -7,10 +7,16 @@ import superjson from "superjson";
 import App from "./App";
 import { startLogin } from "./const";
 import { LocaleProvider } from "./lib/i18n";
+import { cacheOfflinePublicResponse } from "./lib/offline";
+import "@fontsource-variable/manrope";
+import "@fontsource-variable/noto-sans-arabic";
 import "./index.css";
+import "./lib/offline.css";
 
 if ("serviceWorker" in navigator && import.meta.env.PROD) {
-  window.addEventListener("load", () => void navigator.serviceWorker.register("/sw.js"));
+  void navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(error => {
+    console.error("[Service Worker] Registration failed", error);
+  });
 }
 
 const queryClient = new QueryClient();
@@ -68,9 +74,13 @@ const trpcClient = trpc.createClient({
         return {};
       },
       fetch(input, init) {
-        return globalThis.fetch(input, {
+        const requestInit: RequestInit = {
           ...(init ?? {}),
           credentials: "include",
+        };
+        return globalThis.fetch(input, requestInit).then(async response => {
+          await cacheOfflinePublicResponse(input, requestInit, response);
+          return response;
         });
       },
     }),

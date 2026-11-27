@@ -11,17 +11,20 @@ import { serveStatic, setupVite } from "./vite";
 async function startServer() {
   const app = express();
   const server = createServer(app);
+  const scriptSource =
+    process.env.NODE_ENV === "development"
+      ? "'self' 'unsafe-inline' https:"
+      : "'self' https:";
 
-  // Defense-in-depth browser security headers. Keep CSP in report-only mode
-  // until all production asset/API origins have been audited, so existing
-  // Manus, map, font, and storage integrations are not accidentally blocked.
+  // Keep the production CSP broad enough for existing Manus, map, font, and
+  // storage integrations while their required origins are being audited.
   app.use((_req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "SAMEORIGIN");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
     res.setHeader(
       "Content-Security-Policy",
-      "default-src 'self'; script-src 'self' https:; style-src 'self' https: 'unsafe-inline'; img-src 'self' https: data: blob:; font-src 'self' https: data:; connect-src 'self' https: wss:; frame-src https:; frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self' https:;"
+      `default-src 'self'; script-src ${scriptSource}; style-src 'self' https: 'unsafe-inline'; img-src 'self' https: data: blob:; font-src 'self' https: data:; connect-src 'self' https: wss:; frame-src https:; frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self' https:; manifest-src 'self'; worker-src 'self';`
     );
     next();
   });

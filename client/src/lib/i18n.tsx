@@ -2,6 +2,67 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 
 export type Locale = "en" | "fr" | "ar";
 
+export const orderContactCopy: Record<Locale, {
+  title: string;
+  description: string;
+  whatsapp: string;
+  primaryPhone: string;
+  secondaryPhone: string;
+  email: string;
+  whatsappMessage: string;
+  emailSubject: string;
+  close: string;
+}> = {
+  en: {
+    title: "Contact us about your TapDZ order",
+    description: "Choose the easiest way to discuss the complete version.",
+    whatsapp: "WhatsApp",
+    primaryPhone: "Primary phone",
+    secondaryPhone: "Secondary phone",
+    email: "Personal email",
+    whatsappMessage: "Hello! I'm interested in ordering the complete TapDZ version. Could you share the next steps?",
+    emailSubject: "TapDZ complete version order inquiry",
+    close: "Close contact options",
+  },
+  fr: {
+    title: "Parlons de votre commande TapDZ",
+    description: "Choisissez le moyen le plus simple pour discuter de la version complète.",
+    whatsapp: "WhatsApp",
+    primaryPhone: "Téléphone principal",
+    secondaryPhone: "Téléphone secondaire",
+    email: "E-mail personnel",
+    whatsappMessage: "Bonjour ! Je souhaite commander la version complète de TapDZ. Pourriez-vous m'indiquer les prochaines étapes ?",
+    emailSubject: "Demande de commande de la version complète TapDZ",
+    close: "Fermer les options de contact",
+  },
+  ar: {
+    title: "تواصل معنا بشأن طلب TapDZ",
+    description: "اختر الطريقة الأنسب لمناقشة النسخة الكاملة.",
+    whatsapp: "واتساب",
+    primaryPhone: "الهاتف الأساسي",
+    secondaryPhone: "الهاتف الثانوي",
+    email: "البريد الإلكتروني الشخصي",
+    whatsappMessage: "مرحباً! أرغب في طلب النسخة الكاملة من TapDZ. هل يمكنكم إخباري بالخطوات التالية؟",
+    emailSubject: "استفسار عن طلب النسخة الكاملة من TapDZ",
+    close: "إغلاق خيارات التواصل",
+  },
+};
+
+export const offlineCopy: Record<Locale, { banner: string; externalAction: string }> = {
+  en: {
+    banner: "Offline mode — saved card & contact actions remain available",
+    externalAction: "This link needs an internet connection. Your saved card and contact details are still available.",
+  },
+  fr: {
+    banner: "Mode hors ligne — la fiche enregistrée et les actions de contact restent disponibles",
+    externalAction: "Ce lien nécessite une connexion Internet. Votre fiche et vos coordonnées enregistrées restent disponibles.",
+  },
+  ar: {
+    banner: "وضع عدم الاتصال — البطاقة المحفوظة وخيارات التواصل ما زالت متاحة",
+    externalAction: "يتطلب هذا الرابط اتصالاً بالإنترنت. تظل البطاقة المحفوظة وبيانات الاتصال متاحة.",
+  },
+};
+
 const messages = {
   en: {
     language: "Language", how: "How it works", features: "Features", pricing: "Pricing", demo: "View demo", start: "Start building",

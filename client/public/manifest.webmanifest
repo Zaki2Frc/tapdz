@@ -1,8 +1,8 @@
 {
-  "name": "TapDZ Shop",
+  "name": "TapDZ",
   "short_name": "TapDZ",
   "description": "QR, NFC offers, digital profiles, and customer connections for Algerian businesses.",
-  "start_url": "/shop",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#f5f0e7",

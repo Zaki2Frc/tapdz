@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import { ArrowLeft, CalendarDays, Check, ContactRound, Globe2, Mail, MapPin, MessageCircle, Phone, Share2 } from "lucide-react";
 import { Link, useRoute } from "wouter";
 import { toast } from "sonner";
@@ -7,6 +7,7 @@ import { trpc } from "@/lib/trpc";
 import { PUBLIC_BASE_URL } from "@/lib/siteConfig";
 import { formatAlgerianMobile, normalizeAlgerianMobile, toDialableAlgerian } from "@shared/phone";
 import NotFound from "./NotFound";
+import { LanguageSwitcher, offlineCopy, useLocale } from "@/lib/i18n";
 
 type ProfileData = {
   initials: string;
@@ -72,11 +73,12 @@ const wiam: ProfileData = {
 export default function Profile() {
   const [, params] = useRoute("/p/:slug");
   const [whatsappUrl, setWhatsappUrl] = useState("");
+  const { locale } = useLocale();
   const slug = params?.slug || "karim";
   const isWiam = slug === "wiam-mini-manage";
   const isKarim = slug === "karim";
-  const storedProfileQuery = trpc.profiles.publicBySlug.useQuery({ slug }, { enabled: !isWiam && !isKarim });
-  const profileImageQuery = trpc.profileImages.bySlug.useQuery({ slug }, { enabled: isWiam });
+  const storedProfileQuery = trpc.profiles.publicBySlug.useQuery({ slug }, { enabled: !isWiam && !isKarim, networkMode: "always" });
+  const profileImageQuery = trpc.profileImages.bySlug.useQuery({ slug }, { enabled: isWiam, networkMode: "always" });
   const storedProfile = storedProfileQuery.data?.profile;
   const storedLinks = storedProfileQuery.data?.links ?? [];
   const rawPhone = storedProfile?.whatsapp || storedProfile?.phone || "";
@@ -114,6 +116,15 @@ export default function Profile() {
   if (!data) return <NotFound />;
 
   const profileUrl = `${PUBLIC_BASE_URL}/p/${slug}`;
+  const preventExternalWhenOffline = (event: MouseEvent<HTMLDivElement>) => {
+    if (navigator.onLine) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const anchor = target.closest("a[href]");
+    if (!(anchor instanceof HTMLAnchorElement) || !/^https?:$/.test(new URL(anchor.href).protocol)) return;
+    event.preventDefault();
+    toast.info(offlineCopy[locale].externalAction);
+  };
   const whatsappNumber = toWhatsAppNumber(data.whatsapp || data.phone);
   const telephoneNumber = toTelephoneNumber(data.phone);
   const downloadVCard = () => {
@@ -161,8 +172,8 @@ export default function Profile() {
     setWhatsappUrl(`https://wa.me/${whatsappNumber}?text=${encodeURIComponent(text)}`);
   };
 
-  return <div className="public-profile-page">
-    <div className="profile-nav"><Link href="/" className="brand"><span className="profile-brand-mark">⌁</span><span>TAP<span>DZ</span></span></Link><Link href="/" className="back-link"><ArrowLeft size={15} /> TapDZ home</Link></div>
+  return <div className="public-profile-page" onClick={preventExternalWhenOffline}>
+    <div className="profile-nav"><Link href="/" className="brand"><span className="profile-brand-mark">⌁</span><span>TAP<span>DZ</span></span></Link><LanguageSwitcher /><Link href="/" className="back-link"><ArrowLeft size={15} /> TapDZ home</Link></div>
     <main className="public-profile-shell">
       <section className="public-profile-card">
         <div className="public-cover" />

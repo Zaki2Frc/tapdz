@@ -8,6 +8,7 @@ import {
   Copy,
   Globe2,
   Link2,
+  Mail,
   MapPin,
   Menu,
   MessageCircle,
@@ -22,8 +23,19 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { LanguageSwitcher, useLocale } from "@/lib/i18n";
-import { PUBLIC_HOST, SUPPORT_EMAIL } from "@/lib/siteConfig";
+import "@/components/order-contact-dialog.css";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { LanguageSwitcher, offlineCopy, orderContactCopy, useLocale } from "@/lib/i18n";
+import { useOnline } from "@/lib/offline";
+import { ORDER_CONTACTS, PUBLIC_HOST, SUPPORT_EMAIL } from "@/lib/siteConfig";
 
 const gold = "#D4A72C";
 
@@ -100,7 +112,10 @@ function DashboardPreview() {
 
 export default function Home() {
   const [menuOpen, setMenuOpen] = useState(false);
-  const { t } = useLocale();
+  const [orderContactOpen, setOrderContactOpen] = useState(false);
+  const { t, locale } = useLocale();
+  const online = useOnline();
+  const contactCopy = orderContactCopy[locale];
 
   return (
     <div className="tapdz-site">
@@ -134,7 +149,92 @@ export default function Home() {
 
         <section className="dashboard-section"><div className="section-intro center-intro"><span className="eyebrow">{t("businessView")}</span><h2>{t("everyTap")}</h2><p>{t("businessViewCopy")}</p></div><DashboardPreview /></section>
 
-        <section className="pricing-section" id="pricing"><div className="pricing-copy"><span className="eyebrow">{t("pricingKicker")}</span><h2>{t("pricingTitle")}</h2><p>{t("pricingBody")}</p><a className="button button-gold" href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(t("orderComplete"))}&body=${encodeURIComponent(`${t("orderComplete")}\n\n${t("pricingBody")}`)}`}>{t("orderComplete")} <ArrowRight size={18} /></a></div><div className="pricing-card"><span className="eyebrow">{t("ownerControl")}</span><h3>{t("approval")}</h3><p>{t("pricingBody")}</p><div className="pricing-list"><span><Check /> {t("ownerChoosesName")}</span><span><Check /> {t("ownerProvidesMenu")}</span><span><Check /> {t("ownerApprovesPage")}</span></div></div></section>
+        <section className="pricing-section" id="pricing">
+          <div className="pricing-copy">
+            <span className="eyebrow">{t("pricingKicker")}</span>
+            <h2>{t("pricingTitle")}</h2>
+            <p>{t("pricingBody")}</p>
+            <Dialog open={orderContactOpen} onOpenChange={setOrderContactOpen}>
+              <DialogTrigger asChild>
+                <button className="button button-gold" type="button">
+                  {t("orderComplete")} <ArrowRight size={18} />
+                </button>
+              </DialogTrigger>
+              <DialogContent
+                className="order-contact-dialog"
+                dir={locale === "ar" ? "rtl" : "ltr"}
+                lang={locale}
+                showCloseButton={false}
+              >
+                <DialogHeader className="order-contact-header">
+                  <DialogTitle>{contactCopy.title}</DialogTitle>
+                  <DialogDescription>{contactCopy.description}</DialogDescription>
+                </DialogHeader>
+                <DialogClose className="order-contact-close" aria-label={contactCopy.close}>
+                  <X size={18} />
+                </DialogClose>
+                <div className="order-contact-options">
+                  <a
+                    className="order-contact-option order-contact-whatsapp"
+                    href={`${ORDER_CONTACTS.whatsappUrl}?text=${encodeURIComponent(contactCopy.whatsappMessage)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={event => {
+                      if (!online) {
+                        event.preventDefault();
+                        toast.info(offlineCopy[locale].externalAction);
+                      }
+                    }}
+                  >
+                    <MessageCircle size={19} />
+                    <span className="order-contact-option-copy">
+                      <span>{contactCopy.whatsapp}</span>
+                      <bdi dir="ltr">{ORDER_CONTACTS.primaryPhone.display}</bdi>
+                    </span>
+                    <ArrowRight className="order-contact-arrow" size={17} />
+                  </a>
+                  <a className="order-contact-option" href={ORDER_CONTACTS.primaryPhone.href}>
+                    <Phone size={19} />
+                    <span className="order-contact-option-copy">
+                      <span>{contactCopy.primaryPhone}</span>
+                      <bdi dir="ltr">{ORDER_CONTACTS.primaryPhone.display}</bdi>
+                    </span>
+                    <ArrowRight className="order-contact-arrow" size={17} />
+                  </a>
+                  <a className="order-contact-option" href={ORDER_CONTACTS.secondaryPhone.href}>
+                    <Phone size={19} />
+                    <span className="order-contact-option-copy">
+                      <span>{contactCopy.secondaryPhone}</span>
+                      <bdi dir="ltr">{ORDER_CONTACTS.secondaryPhone.display}</bdi>
+                    </span>
+                    <ArrowRight className="order-contact-arrow" size={17} />
+                  </a>
+                  <a
+                    className="order-contact-option"
+                    href={`mailto:${ORDER_CONTACTS.email}?subject=${encodeURIComponent(contactCopy.emailSubject)}`}
+                  >
+                    <Mail size={19} />
+                    <span className="order-contact-option-copy">
+                      <span>{contactCopy.email}</span>
+                      <bdi dir="ltr">{ORDER_CONTACTS.email}</bdi>
+                    </span>
+                    <ArrowRight className="order-contact-arrow" size={17} />
+                  </a>
+                </div>
+              </DialogContent>
+            </Dialog>
+          </div>
+          <div className="pricing-card">
+            <span className="eyebrow">{t("ownerControl")}</span>
+            <h3>{t("approval")}</h3>
+            <p>{t("pricingBody")}</p>
+            <div className="pricing-list">
+              <span><Check /> {t("ownerChoosesName")}</span>
+              <span><Check /> {t("ownerProvidesMenu")}</span>
+              <span><Check /> {t("ownerApprovesPage")}</span>
+            </div>
+          </div>
+        </section>
 
         <section className="final-cta"><SignalMark /><h2>{t("finalTitle")}</h2><Link className="button button-gold" href="/demo/bogota">{t("explore")} <ArrowRight size={18} /></Link></section>
       </main>

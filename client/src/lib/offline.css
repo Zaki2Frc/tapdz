@@ -1,0 +1,20 @@
+body {
+  font-family: "Manrope Variable", "Noto Sans Arabic Variable", Arial, sans-serif;
+}
+
+[dir="rtl"] body {
+  font-family: "Noto Sans Arabic Variable", "Manrope Variable", Arial, sans-serif;
+}
+
+.offline-status {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  padding: 9px 16px;
+  background: #172534;
+  color: #f5f0e7;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.4;
+}

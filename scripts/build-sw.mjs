@@ -12,6 +12,7 @@ const publicDir = path.join(root, "dist", "public");
 // Files that must not be precached.
 const skip = [
   /^sw\.js$/,
+  /^\.gitkeep$/,
   /^manus-routes\.json$/,
   /^__manus__\//,
   /^demo\//,

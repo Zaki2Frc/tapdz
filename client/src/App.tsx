@@ -11,6 +11,8 @@ import Shop from "@/pages/Shop";
 import Offer from "@/pages/Offer";
 import OwnerDemo from "@/pages/OwnerDemo";
 import CustomerPacks from "@/pages/CustomerPacks";
+import { offlineCopy, useLocale } from "./lib/i18n";
+import { useOnline } from "./lib/offline";
 
 function Router() {
   return <Switch>
@@ -26,8 +28,16 @@ function Router() {
   </Switch>;
 }
 
+function OfflineStatus() {
+  const online = useOnline();
+  const { locale } = useLocale();
+
+  if (online) return null;
+  return <div className="offline-status" role="status" aria-live="polite">{offlineCopy[locale].banner}</div>;
+}
+
 function App() {
-  return <ErrorBoundary><ThemeProvider defaultTheme="light"><TooltipProvider><Toaster /><Router /></TooltipProvider></ThemeProvider></ErrorBoundary>;
+  return <ErrorBoundary><ThemeProvider defaultTheme="light"><TooltipProvider><Toaster /><OfflineStatus /><Router /></TooltipProvider></ThemeProvider></ErrorBoundary>;
 }
 
 export default App;
