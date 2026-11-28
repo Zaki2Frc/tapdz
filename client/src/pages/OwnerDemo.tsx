@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ArrowRight, Check, ExternalLink, MapPin, MessageCircle, ScanLine, Smartphone, Tag, Users } from "lucide-react";
 import { Link } from "wouter";
+import { useAuth } from "@/_core/hooks/useAuth";
 import { bogotaMenu } from "@/lib/bogotaMenu";
 import { trpc } from "@/lib/trpc";
 import { PUBLIC_HOST } from "@/lib/siteConfig";
@@ -10,11 +11,19 @@ import { demoBogotaPacks } from "@/lib/offerPacks";
 const profileUrl = "/p/wiam-mini-manage";
 
 export default function OwnerDemo() {
+  const { user } = useAuth();
+  const canManageProfileImage = user?.role === "admin";
   const profileImageQuery = trpc.profileImages.bySlug.useQuery({ slug: "wiam-mini-manage" });
-  const saveProfileImage = trpc.profileImages.save.useMutation({ onSuccess: () => void profileImageQuery.refetch() });
-  const removeProfileImage = trpc.profileImages.remove.useMutation({ onSuccess: () => void profileImageQuery.refetch() });
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState("");
+  const saveProfileImage = trpc.profileImages.save.useMutation({
+    onSuccess: async () => { setSelectedImage(null); await profileImageQuery.refetch(); },
+    onError: error => { setSelectedImage(null); setUploadError(error.message); },
+  });
+  const removeProfileImage = trpc.profileImages.remove.useMutation({
+    onSuccess: async () => { setSelectedImage(null); await profileImageQuery.refetch(); },
+    onError: error => setUploadError(error.message),
+  });
   const profileImage = selectedImage ?? profileImageQuery.data?.avatarUrl ?? "";
   const chooseProfileImage = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -29,7 +38,7 @@ export default function OwnerDemo() {
     reader.onload = () => { const image = String(reader.result); setSelectedImage(image); saveProfileImage.mutate({ slug: "wiam-mini-manage", imageData: image }); };
     reader.readAsDataURL(file);
   };
-  const clearProfileImage = () => { setSelectedImage(""); removeProfileImage.mutate({ slug: "wiam-mini-manage" }); };
+  const clearProfileImage = () => { setUploadError(""); removeProfileImage.mutate({ slug: "wiam-mini-manage" }); };
   return <div className="owner-demo-page">
     <header className="owner-demo-nav">
       <Link href="/" className="brand"><span className="profile-brand-mark">⌁</span><span>TAP<span>DZ</span></span></Link>
@@ -53,9 +62,9 @@ export default function OwnerDemo() {
 
       <section className="owner-demo-section owner-demo-dark"><div className="owner-demo-section-heading"><span className="eyebrow">HOW IT WORKS</span><h2>One scan. The right next step.</h2><p>No app download is required for your customers. They scan the QR code, and the Bogota profile opens in their browser.</p></div><div className="owner-demo-steps"><div><span className="owner-demo-step-number">01</span><Smartphone /><h3>Customer scans</h3><p>A QR code can sit on the counter, menu, receipt, window, or table.</p></div><div><span className="owner-demo-step-number">02</span><ScanLine /><h3>Profile opens</h3><p>The public Bogota profile loads directly in the customer’s browser.</p></div><div><span className="owner-demo-step-number">03</span><Users /><h3>Customer acts</h3><p>They call, message, open the map, email, or save Bogota’s details.</p></div></div></section>
 
-      <section className="owner-demo-section owner-demo-customer"><div className="owner-demo-two-column"><div><span className="eyebrow">WHAT CUSTOMERS SEE</span><h2>A clean Bogota profile—not a sales page.</h2><p>The customer-facing QR destination contains only the restaurant information. TapDZ pricing, setup instructions, and this presentation are kept out of the customer profile.</p><ul className="owner-demo-checklist"><li><Check /> 78% recommend · 7 reviews</li><li><Check /> Always open</li><li><Check /> Specialties · Dine-in · Outdoor seating</li><li><Check /> Phone, email, Facebook, map, WhatsApp</li></ul><Link className="button button-light owner-demo-light-button" href={profileUrl}>View the customer profile <ArrowRight size={17} /></Link></div><div className="owner-demo-info-card"><span className="eyebrow">BOGOTA</span><h3>Business information used in this demo</h3><div><MapPin size={16} /><span>place wiam en face mini manage, Sidi Bel Abbès, Algeria, 22000</span></div><div><MessageCircle size={16} /><span>Bogota · Facebook</span></div><div><strong>0556 70 16 55</strong><span>bouguettayameh24@gmail.com</span></div></div></div></section>
+      <section className="owner-demo-section owner-demo-customer"><div className="owner-demo-two-column"><div><span className="eyebrow">WHAT CUSTOMERS SEE</span><h2>A clean Bogota profile—not a sales page.</h2><p>The customer-facing QR destination contains only the restaurant information. TapDZ pricing, setup instructions, and this presentation are kept out of the customer profile.</p><ul className="owner-demo-checklist"><li><Check /> Recommendation and review details: awaiting Bogota owner confirmation</li><li><Check /> Opening hours: awaiting Bogota owner confirmation</li><li><Check /> Specialties · Dine-in · Outdoor seating</li><li><Check /> Phone, email, Facebook, map, WhatsApp</li></ul><Link className="button button-light owner-demo-light-button" href={profileUrl}>View the customer profile <ArrowRight size={17} /></Link></div><div className="owner-demo-info-card"><span className="eyebrow">BOGOTA</span><h3>Business information used in this demo</h3><div><MapPin size={16} /><span>place wiam en face mini manage, Sidi Bel Abbès, Algeria, 22000</span></div><div><MessageCircle size={16} /><span>Bogota · Facebook</span></div><div><strong>0556 70 16 55</strong><span>bouguettayameh24@gmail.com</span></div></div></div></section>
 
-      <section className="owner-demo-section owner-demo-next owner-demo-profile-picture"><div className="owner-demo-two-column"><div><span className="eyebrow">PROFILE PICTURE</span><h2>Bogota chooses the face of the profile.</h2><p>Choose a restaurant logo or profile photo. TapDZ stores it securely so the same picture appears on the customer profile across devices.</p><label className="owner-demo-upload"><span>{saveProfileImage.isPending ? "Saving picture…" : "Choose profile picture"}</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={chooseProfileImage} disabled={saveProfileImage.isPending} /></label>{profileImage && <button className="owner-demo-clear" type="button" onClick={clearProfileImage} disabled={removeProfileImage.isPending}>{removeProfileImage.isPending ? "Removing…" : "Remove selected picture"}</button>}{uploadError && <small className="owner-demo-upload-error">{uploadError}</small>}{saveProfileImage.isError && <small className="owner-demo-upload-error">The picture could not be saved. Please try again.</small>}</div><div className="owner-demo-picture-preview">{profileImage ? <img src={profileImage} alt="Selected Bogota profile" /> : <span>B</span>}<small>{profileImage ? "Stored profile picture" : "No picture selected yet"}</small></div></div></section>
+      <section className="owner-demo-section owner-demo-next owner-demo-profile-picture"><div className="owner-demo-two-column"><div><span className="eyebrow">PROFILE PICTURE</span><h2>TapDZ manages the profile picture.</h2><p>Only a TapDZ administrator can change the public picture. Uploaded images are checked for their actual format and limited to 5 MB.</p>{canManageProfileImage ? <><label className="owner-demo-upload"><span>{saveProfileImage.isPending ? "Saving picture…" : "Choose profile picture"}</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={chooseProfileImage} disabled={saveProfileImage.isPending} /></label>{profileImage && <button className="owner-demo-clear" type="button" onClick={clearProfileImage} disabled={removeProfileImage.isPending}>{removeProfileImage.isPending ? "Removing…" : "Remove selected picture"}</button>}{uploadError && <small className="owner-demo-upload-error">{uploadError}</small>}</> : <p role="status">Image management is restricted to administrators.</p>}</div><div className="owner-demo-picture-preview">{profileImage ? <img src={profileImage} alt="Bogota profile" /> : <span>B</span>}<small>{selectedImage ? "Unsaved picture preview" : profileImage ? "Stored profile picture" : "No picture selected yet"}</small></div></div></section>
 
       <section className="owner-demo-section owner-demo-dark" id="menu"><div className="owner-demo-section-heading"><span className="eyebrow">MENU LISTING MODULE</span><h2>Show the food before the visit.</h2><p>The supplied Bogota menu is now structured by category with the displayed prices. The owner can approve the name, wording, descriptions, and prices before the customer version is shared.</p></div><div className="owner-demo-menu-layout"><div className="owner-demo-menu-template"><div className="owner-demo-menu-header"><span>BOGOTA MENU</span><span>DA</span></div>{bogotaMenu.map(category => <div className="owner-demo-menu-category" key={category.name}><h3>{category.name}</h3>{category.items.map(item => <div className="owner-demo-menu-row" key={`${category.name}-${item.name}`}><div><span>{item.name}</span>{item.description && <small>{item.description}</small>}</div><b>{item.price} DA</b></div>)}</div>)}</div><div className="owner-demo-menu-points"><span><Check /> Owner chooses the restaurant name</span><span><Check /> Owner approves every menu word and price</span><span><Check /> Customers see only the finished menu</span></div></div></section>
 

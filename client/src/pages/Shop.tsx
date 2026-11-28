@@ -17,13 +17,15 @@ const emptyPacks: OfferPack[] = Array.from({ length: MAX_OFFER_PACKS }, () => ({
 
 export default function Shop() {
   const { user } = useAuth();
-  const canPublish = user?.role === "admin";
+  const canCreate = user?.role === "admin";
   const { t, locale } = useLocale();
   const [offer, setOffer] = useState(emptyOffer);
   const [packs, setPacks] = useState<OfferPack[]>(emptyPacks);
   const [approvalConfirmed, setApprovalConfirmed] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState("");
   const savedOffer = trpc.offers.mine.useQuery(undefined, { enabled: Boolean(user) });
+  const offerAnalytics = trpc.offers.analytics.useQuery(undefined, { enabled: Boolean(user) });
+  const canSaveOffer = canCreate || Boolean(savedOffer.data?.offer);
   const saveOffer = trpc.offers.save.useMutation({ onError: error => toast.error(error.message) });
   const offerSlug = savedOffer.data?.offer.slug || "bogota-offer";
   const offerUrl = useMemo(() => `${PUBLIC_BASE_URL}/offer/${offerSlug}`, [offerSlug]);
@@ -33,20 +35,17 @@ export default function Shop() {
     approval: "Je confirme que le texte, le code et la date ont été approuvés par Bogota avant publication.",
     adminOnly: "Seul le compte administrateur TapDZ peut publier.",
     nfcTitle: "Le NFC physique est reporté.",
-    nfcCopy: "Le bêta de Bogota fonctionne uniquement avec un QR. Le NFC sera préparé séparément quand les cartes ou tags physiques seront disponibles.",
-    snapshot: "Aucun chiffre de campagne réel n'est encore affiché. Les statistiques apparaîtront après l'enregistrement d'événements réels."
+    nfcCopy: "Le bêta de Bogota fonctionne uniquement avec un QR. Le NFC sera préparé séparément quand les cartes ou tags physiques seront disponibles."
   } : locale === "ar" ? {
     approval: "أؤكد أن نص العرض والرمز وتاريخ الانتهاء تمت الموافقة عليها من Bogota قبل النشر.",
     adminOnly: "يمكن فقط لحساب مدير TapDZ النشر.",
     nfcTitle: "تم تأجيل NFC المادي.",
-    nfcCopy: "نسخة Bogota التجريبية تعمل عبر QR فقط. سنجهز NFC بشكل منفصل عند توفر البطاقات أو الملصقات المادية.",
-    snapshot: "لا نعرض أرقاماً تجريبية للحملة. ستظهر الإحصاءات بعد تسجيل أحداث حقيقية."
+    nfcCopy: "نسخة Bogota التجريبية تعمل عبر QR فقط. سنجهز NFC بشكل منفصل عند توفر البطاقات أو الملصقات المادية."
   } : {
     approval: "I confirm that Bogota approved the offer text, code, and expiry before publishing.",
     adminOnly: "Only the TapDZ admin account can publish offers.",
     nfcTitle: "Physical NFC is postponed.",
-    nfcCopy: "The Bogota beta is QR-only. NFC will be prepared separately when physical cards or tags are available.",
-    snapshot: "No sample campaign numbers are shown. Live statistics will appear after real events are recorded."
+    nfcCopy: "The Bogota beta is QR-only. NFC will be prepared separately when physical cards or tags are available."
   };
 
   useEffect(() => {
@@ -98,13 +97,18 @@ export default function Shop() {
           <label>Offer expiry<input type="date" value={offer.expiresAt} onChange={e => updateOffer({ expiresAt: e.target.value })} /></label>
           <small className="offer-form-note">Enter Bogota’s approved title, details, code, and expiry before publishing. The campaign destination uses Bogota’s saved contact details.</small>
           <label className="offer-approval"><input type="checkbox" checked={approvalConfirmed} onChange={e => setApprovalConfirmed(e.target.checked)} /> <span>{localizedCopy.approval}</span></label>
-          <div className="shop-editor-actions"><button className="button button-gold shop-preview-button" onClick={save} disabled={!canPublish || !offerReady || saveOffer.isPending}>{saveOffer.isPending ? "Saving…" : canPublish ? "Publish approved offer" : user ? localizedCopy.adminOnly : t("demoMode")}</button><Link className="outline-button" href={`/offer/${offerSlug}`}><ExternalLink size={16} /> {t("previewOffer")}</Link></div>
+          <div className="shop-editor-actions"><button className="button button-gold shop-preview-button" onClick={save} disabled={!canSaveOffer || !offerReady || saveOffer.isPending}>{saveOffer.isPending ? "Saving…" : canSaveOffer ? "Publish approved offer" : user ? localizedCopy.adminOnly : t("demoMode")}</button><Link className="outline-button" href={`/offer/${offerSlug}`}><ExternalLink size={16} /> {t("previewOffer")}</Link></div>
         </div>
         <div className="shop-panel qr-panel"><div className="panel-heading"><div><span className="eyebrow">{t("qrCode")}</span><h2>{t("printShare")}</h2></div><QrCode size={20} /></div>{qrDataUrl ? <img className="shop-qr-image" src={qrDataUrl} alt="QR code for the café offer" /> : <div className="qr-loading">Generating secure code…</div>}<strong>{offerDisplayUrl}</strong><p>{t("dynamicDestination")}</p><button className="outline-button qr-download" onClick={downloadQr}><Download size={16} /> {t("downloadQr")}</button></div>
       </section>
       {user && <PackRequestsPanel />}
       <section className="shop-panel nfc-panel"><div className="nfc-icon"><Smartphone size={22} /></div><div><span className="eyebrow">NFC LATER</span><h2>{localizedCopy.nfcTitle}</h2><p>{localizedCopy.nfcCopy}</p><code>{offerDisplayUrl}</code></div></section>
-      <section className="shop-panel shop-results"><div><span className="eyebrow">{t("campaignSnapshot")}</span><h2>{t("simpleNumbers")}</h2><p>{localizedCopy.snapshot}</p></div></section>
+      <section className="shop-panel shop-results"><div><span className="eyebrow">{t("campaignSnapshot")}</span><h2>{t("simpleNumbers")}</h2></div><div className="metric-grid">
+        <div className="metric"><span>Views</span><strong>{savedOffer.data?.offer ? offerAnalytics.data?.views ?? "—" : "—"}</strong></div>
+        <div className="metric"><span>Pack requests</span><strong>{savedOffer.data?.offer ? offerAnalytics.data?.claims ?? "—" : "—"}</strong></div>
+        <div className="metric"><span>Redemptions</span><strong>—</strong></div>
+        <div className="metric"><span>Clicks</span><strong>{savedOffer.data?.offer ? offerAnalytics.data?.clicks ?? "—" : "—"}</strong></div>
+      </div></section>
       <div className="shop-contact-strip"><MessageCircle size={18} /><span>{t("support")}</span><a href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent("TapDZ campaign kit help")}`}>{t("messageSupport")} ↗</a></div>
     </main>
   </div>;

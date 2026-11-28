@@ -7,7 +7,6 @@ import superjson from "superjson";
 import App from "./App";
 import { startLogin } from "./const";
 import { LocaleProvider } from "./lib/i18n";
-import { cacheOfflinePublicResponse } from "./lib/offline";
 import "@fontsource-variable/manrope";
 import "@fontsource-variable/noto-sans-arabic";
 import "./index.css";
@@ -29,7 +28,7 @@ const redirectToLoginIfUnauthorized = (error: unknown) => {
 
   if (!isUnauthorized) return;
 
-  startLogin();
+  if (window.__MANUS_CONFIG__?.oauthEnabled) startLogin();
 };
 
 queryClient.getQueryCache().subscribe(event => {
@@ -74,13 +73,9 @@ const trpcClient = trpc.createClient({
         return {};
       },
       fetch(input, init) {
-        const requestInit: RequestInit = {
+        return globalThis.fetch(input, {
           ...(init ?? {}),
           credentials: "include",
-        };
-        return globalThis.fetch(input, requestInit).then(async response => {
-          await cacheOfflinePublicResponse(input, requestInit, response);
-          return response;
         });
       },
     }),

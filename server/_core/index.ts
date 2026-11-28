@@ -7,6 +7,7 @@ import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
+import { allowRequest } from "../rateLimit";
 
 async function startServer() {
   const app = express();
@@ -22,6 +23,10 @@ async function startServer() {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "SAMEORIGIN");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    if (process.env.NODE_ENV === "production") {
+      res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
     res.setHeader(
       "Content-Security-Policy",
       `default-src 'self'; script-src ${scriptSource}; style-src 'self' https: 'unsafe-inline'; img-src 'self' https: data: blob:; font-src 'self' https: data:; connect-src 'self' https: wss:; frame-src https:; frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self' https:; manifest-src 'self'; worker-src 'self';`
@@ -29,13 +34,50 @@ async function startServer() {
     next();
   });
   // Configure body parser with larger size limit for file uploads
-  app.use(express.json({ limit: "50mb" }));
-  app.use(express.urlencoded({ limit: "50mb", extended: true }));
+  app.use(express.json({ limit: "8mb" }));
+  app.use(express.urlencoded({ limit: "8mb", extended: true }));
+  app.use("/api", (req, res, next) => {
+    const ip = req.ip || req.socket.remoteAddress || "unknown";
+    if (!allowRequest(`api:${ip}`, 300, 60 * 1000)) {
+      res.status(429).json({ error: "Too many requests. Please try again shortly." });
+      return;
+    }
+    next();
+  });
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
   app.get("/api/platform/config.js", (_req, res) => {
     res.set("Cache-Control", "no-store").type("application/javascript").send(publicPlatformScript());
   });
+  app.get("/robots.txt", (_req, res) => {
+    const baseUrl = (process.env.TAPDZ_PUBLIC_BASE_URL ?? process.env.VITE_PUBLIC_BASE_URL ?? "").trim();
+    res.type("text/plain").send(`User-agent: *\nAllow: /\n${baseUrl ? `Sitemap: ${baseUrl.replace(/\/$/, "")}/sitemap.xml\n` : ""}`);
+  });
+  app.get("/sitemap.xml", (_req, res) => {
+    const baseUrl = (process.env.TAPDZ_PUBLIC_BASE_URL ?? process.env.VITE_PUBLIC_BASE_URL ?? "").trim();
+    if (!/^https?:\/\//i.test(baseUrl)) {
+      res.status(503).type("application/xml").send("<error>Canonical public URL is not configured.</error>");
+      return;
+    }
+    const origin = baseUrl.replace(/\/$/, "");
+    res.type("application/xml").send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${origin}/</loc></url>\n  <url><loc>${origin}/shop</loc></url>\n</urlset>`);
+  });
   registerOAuthRoutes(app);
+  app.use("/api/trpc", (req, res, next) => {
+    if (req.method !== "POST") return next();
+    const origin = req.get("origin");
+    if (!origin) return next();
+    try {
+      const originUrl = new URL(origin);
+      if (originUrl.host !== req.get("host")) {
+        res.status(403).json({ error: "Cross-origin API requests are not allowed." });
+        return;
+      }
+    } catch {
+      res.status(403).json({ error: "Invalid request origin." });
+      return;
+    }
+    next();
+  });
   // tRPC API
   app.use(
     "/api/trpc",
@@ -44,6 +86,9 @@ async function startServer() {
       createContext,
     })
   );
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "Not found" });
+  });
   // development mode uses Vite, production mode uses static files
   if (process.env.NODE_ENV === "development") {
     await setupVite(app, server);

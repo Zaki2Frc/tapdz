@@ -5,8 +5,10 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY patches ./patches
 RUN CI=1 pnpm install --frozen-lockfile
 COPY . .
-RUN pnpm build
+ARG TAPDZ_EDITION=complete
+RUN TAPDZ_EDITION=${TAPDZ_EDITION} VITE_TAPDZ_EDITION=${TAPDZ_EDITION} pnpm build
 ENV NODE_ENV=production
+ENV TAPDZ_EDITION=${TAPDZ_EDITION}
 ENV PORT=3000
 EXPOSE 3000
 CMD ["node", "dist/index.js"]
