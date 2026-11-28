@@ -73,16 +73,17 @@ function safeHexColor(value: string | undefined) {
 }
 
 const karim: ProfileData = {
-  initials: "KB", category: "CREATIVE STUDIO · ALGIERS", name: "Karim Bensalem", role: "Brand designer & founder at Studio K", bio: "I help ambitious Algerian brands look as good as the work behind them.", phone: "213550000000", phoneDisplay: "+213 550 000 000", email: "hello@studiok.dz", location: "Hydra, Algiers", address: "Hydra, Algiers", mapUrl: "https://maps.google.com/?q=Hydra+Algiers", whatsapp: "213550000000", website: "https://karimbensalem.com", websiteLabel: "karimbensalem.com", details: [], services: [{ label: "Brand identity", value: "from 120,000 DZD" }, { label: "Digital experience", value: "from 180,000 DZD" }, { label: "Creative direction", value: "Let's talk" }]
+  initials: "KB", category: "SAMPLE PROFILE · CREATIVE STUDIO · ALGIERS", name: "Karim Bensalem", role: "Brand designer & founder at Studio K", bio: "I help ambitious Algerian brands look as good as the work behind them.", phone: "213550000000", phoneDisplay: "+213 550 000 000", email: "hello@studiok.dz", location: "Hydra, Algiers", address: "Hydra, Algiers", mapUrl: "https://maps.google.com/?q=Hydra+Algiers", whatsapp: "213550000000", website: "https://karimbensalem.com", websiteLabel: "karimbensalem.com", details: [], services: [{ label: "Brand identity", value: "from 120,000 DZD" }, { label: "Digital experience", value: "from 180,000 DZD" }, { label: "Creative direction", value: "Let's talk" }]
 };
 
 const wiam: ProfileData = {
-  initials: "B", category: "BOGOTA · SIDI BEL ABBÈS", name: "Bogota", role: "Restaurant · Dine-in & outdoor seating", bio: "A welcoming place to eat in Sidi Bel Abbès. Contact us, find the restaurant, or save the business details in one tap.", phone: "213556701655", phoneDisplay: "0556 70 16 55", email: "bouguettayameh24@gmail.com", location: "Sidi Bel Abbès, Algeria", address: "place wiam en face mini manage , Sidi Bel Abbès, Algeria, 22000", mapUrl: "https://www.google.com/maps/search/?api=1&query=Place%20Wiam%20en%20face%20Mini%20Manage%2C%20Sidi%20Bel%20Abb%C3%A8s%2C%20Algeria", whatsapp: "213556701655", messengerUrl: "https://www.facebook.com/share/1e8N8jGkKo/", details: [{ label: "Recommendation", value: "78% recommend (7 reviews)" }, { label: "Opening hours", value: "Always open" }, { label: "Location", value: "Sidi Bel Abbès, Algeria" }], services: [{ label: "Specialties", value: "Dine-in · Outdoor seating" }]
+  initials: "B", category: "BOGOTA · SIDI BEL ABBÈS", name: "Bogota", role: "Restaurant · Dine-in & outdoor seating", bio: "A welcoming place to eat in Sidi Bel Abbès. Contact us, find the restaurant, or save the business details in one tap.", phone: "213556701655", phoneDisplay: "0556 70 16 55", email: "bouguettayameh24@gmail.com", location: "Sidi Bel Abbès, Algeria", address: "place wiam en face mini manage , Sidi Bel Abbès, Algeria, 22000", mapUrl: "https://www.google.com/maps/search/?api=1&query=Place%20Wiam%20en%20face%20Mini%20Manage%2C%20Sidi%20Bel%20Abb%C3%A8s%2C%20Algeria",   whatsapp: "213556701655", messengerUrl: "https://www.facebook.com/share/1e8N8jGkKo/", details: [{ label: "Location", value: "Sidi Bel Abbès, Algeria" }], services: [{ label: "Specialties", value: "Dine-in · Outdoor seating" }]
 };
 
 export default function Profile() {
   const [, params] = useRoute("/p/:slug");
   const [whatsappUrl, setWhatsappUrl] = useState("");
+  const [inquiryError, setInquiryError] = useState("");
   const { locale } = useLocale();
   const slug = params?.slug || "karim";
   const isWiam = slug === "wiam-mini-manage";
@@ -91,6 +92,9 @@ export default function Profile() {
   const profileImageQuery = trpc.profileImages.bySlug.useQuery({ slug }, { enabled: isWiam, networkMode: "always" });
   const createInquiry = trpc.cardInquiries.create.useMutation({
     onError: error => toast.error(error.message),
+  });
+  const createCustomerInquiry = trpc.customerInquiries.create.useMutation({
+    onError: error => setInquiryError(error.message),
   });
   const trackProfile = trpc.profiles.track.useMutation({
     onError: error => toast.error(error.message),
@@ -199,6 +203,20 @@ export default function Profile() {
     const phone = String(form.get("phone") || "").trim();
     const message = String(form.get("message") || "").trim();
     const text = `Hello ${data.name}, my name is ${name}. My phone number is ${phone}. ${message}`;
+    const fallbackUrl = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(text)}`;
+    if (isWiam) {
+      setInquiryError("");
+      createCustomerInquiry.mutate({
+        profileSlug: "wiam-mini-manage",
+        customerName: name,
+        customerPhone: phone,
+        message,
+      }, {
+        onSuccess: () => setWhatsappUrl(""),
+        onError: () => setWhatsappUrl(fallbackUrl),
+      });
+      return;
+    }
     if (storedProfile) createInquiry.mutate({
       profileId: storedProfile.id,
       inquiryType: "contact",
@@ -206,7 +224,7 @@ export default function Profile() {
       customerPhone: phone,
       message,
     });
-    setWhatsappUrl(`https://wa.me/${whatsappNumber}?text=${encodeURIComponent(text)}`);
+    setWhatsappUrl(fallbackUrl);
   };
 
   return <div className="public-profile-page" onClick={preventExternalWhenOffline}>
@@ -218,7 +236,7 @@ export default function Profile() {
         </div>
         <div className="public-card-content">
           <div className="public-head"><div className="avatar avatar-public">{profileImage ? <img src={profileImage} alt={`${data.name} profile`} /> : data.initials}</div><button className="icon-button" onClick={() => void shareProfile()} aria-label="Share profile"><Share2 size={18} /></button></div>
-          <span className="eyebrow">{data.category}</span><h1>{data.name} <span className="verified-badge"><Check size={12} /></span></h1><p className="public-role">{data.role}</p><p className="public-bio">{data.bio}</p>
+          <span className="eyebrow">{data.category}</span><h1>{data.name}</h1><p className="public-role">{data.role}</p><p className="public-bio">{data.bio}</p>
           <div className="public-primary-actions">{whatsappNumber && <a href={`https://wa.me/${whatsappNumber}`} target="_blank" rel="noreferrer"><MessageCircle size={18} /> WhatsApp</a>}{data.phone && <a className="outline" href={`tel:${telephoneNumber}`}><Phone size={17} /> Call</a>}</div>
           <button className="save-contact" onClick={downloadVCard}><ContactRound size={16} /> Save contact</button>
           <div className="profile-detail-list">{data.website && <a href={data.website} target="_blank" rel="noreferrer"><Globe2 size={17} /> {data.websiteLabel}</a>}{data.phone && <a href={`tel:${telephoneNumber}`}><Phone size={17} /> {data.phoneDisplay}</a>}{data.email && <a href={`mailto:${data.email}`}><Mail size={17} /> {data.email}</a>}{data.mapUrl && <a href={data.mapUrl} target="_blank" rel="noreferrer"><MapPin size={17} /> {data.address}</a>}{data.links?.map(link => <a href={link.url} key={`legacy-${link.id}`} target="_blank" rel="noreferrer"><Globe2 size={17} /> {link.label}</a>)}{data.items?.map(item => item.kind === "section" ? <strong className="public-link-section" key={`item-${item.id}`}>{item.label}</strong> : item.url ? <a href={item.url} key={`item-${item.id}`} target="_blank" rel="noreferrer"><Globe2 size={17} /> {item.label}</a> : null)}{data.messengerUrl && <a href={data.messengerUrl} target="_blank" rel="noreferrer"><MessageCircle size={17} /> Facebook · Bogota</a>}</div>
@@ -233,7 +251,7 @@ export default function Profile() {
         {isWiam && <div className="side-card service-card"><div className="side-card-header"><span className="eyebrow">CONTACT INFO</span><span className="language-chip">DIRECT</span></div><div className="service-row"><span>Phone</span><b>{data.phoneDisplay}</b></div><div className="service-row"><span>Email</span><b>{data.email}</b></div><div className="service-row"><span>Facebook</span><b>Bogota</b></div></div>}
         {isWiam && <div className="side-card menu-card"><div className="side-card-header"><span className="eyebrow">MENU</span><span className="language-chip">DA</span></div><h2>What would you like to eat?</h2><p className="menu-intro">Browse Bogota’s menu and prices.</p>{bogotaMenu.map(category => <div className="menu-category" key={category.name}><h3>{category.name}</h3>{category.items.map(item => <div className="menu-item" key={`${category.name}-${item.name}`}><div><strong>{item.name}</strong>{item.description && <small>{item.description}</small>}</div><b>{item.price} DA</b></div>)}</div>)}</div>}
         {isWiam && <div className="side-card offers-card"><div className="side-card-header"><span className="eyebrow">OFFERS</span><span className="language-chip">BOGOTA</span></div><h2>Offers for our clients.</h2><p>New Bogota offers will appear here when the restaurant activates one.</p><a className="side-button" href="#message">Ask about today’s offer <span>↗</span></a></div>}
-        {whatsappNumber && <div className="side-card message-card" id="message"><span className="eyebrow">SEND A MESSAGE</span>{whatsappUrl ? <div className="sent-state"><div className="sent-check"><Check /></div><h2>Message ready.</h2><p>Your name and phone number are included. Send the prepared message in WhatsApp to reach {data.name}.</p><a className="side-button" href={whatsappUrl} target="_blank" rel="noreferrer">Open WhatsApp <span>↗</span></a><button onClick={() => setWhatsappUrl("")}>Edit message</button></div> : <form onSubmit={submitLead}><label className="form-label" htmlFor="customer-name">What name should {data.name} use for you?</label><input id="customer-name" name="name" required placeholder="Your preferred name" /><label className="form-label" htmlFor="customer-phone">Your phone number</label><input id="customer-phone" name="phone" required type="tel" inputMode="tel" autoComplete="tel" placeholder="Your phone number" /><label className="form-label" htmlFor="customer-message">Your message</label><textarea id="customer-message" name="message" required placeholder={`Tell ${data.name} how we can help`} rows={3} /><button className="side-button" type="submit">Prepare WhatsApp message <span>↗</span></button></form>}</div>}
+        {whatsappNumber && <div className="side-card message-card" id="message"><span className="eyebrow">SEND A MESSAGE</span>{isWiam && createCustomerInquiry.isSuccess ? <div className="sent-state"><div className="sent-check"><Check /></div><h2>Inquiry sent.</h2><p>Your message was saved and the restaurant owner was notified.</p></div> : whatsappUrl ? <div className="sent-state"><h2>{inquiryError ? "We couldn’t send your inquiry." : "Message ready."}</h2>{inquiryError && <p role="alert">{inquiryError}</p>}<p>{inquiryError ? "Please contact the restaurant directly on WhatsApp instead." : `Your name and phone number are included. Send the prepared message in WhatsApp to reach ${data.name}.`}</p><a className="side-button" href={whatsappUrl} target="_blank" rel="noreferrer">Open WhatsApp <span>↗</span></a><button onClick={() => { setWhatsappUrl(""); setInquiryError(""); }}>Edit message</button></div> : <form onSubmit={submitLead}><label className="form-label" htmlFor="customer-name">What name should {data.name} use for you?</label><input id="customer-name" name="name" required minLength={2} maxLength={140} placeholder="Your preferred name" /><label className="form-label" htmlFor="customer-phone">Your phone number</label><input id="customer-phone" name="phone" required minLength={8} maxLength={40} type="tel" inputMode="tel" autoComplete="tel" placeholder="Your phone number" /><label className="form-label" htmlFor="customer-message">Your message</label><textarea id="customer-message" name="message" required minLength={3} maxLength={2000} placeholder={`Tell ${data.name} how we can help`} rows={3} />{inquiryError && <p role="alert">{inquiryError}</p>}<button className="side-button" type="submit" disabled={createCustomerInquiry.isPending}>{createCustomerInquiry.isPending ? "Sending…" : isWiam ? "Send inquiry" : "Prepare WhatsApp message"} <span>↗</span></button></form>}</div>}
         <div className="profile-legal"><span><span className="profile-brand-mark">⌁</span> Powered by <strong>TapDZ</strong></span><span>Profile: {slug}</span></div>
       </section>
     </main>

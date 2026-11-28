@@ -1,7 +1,11 @@
-import { and, desc, eq, gte, inArray, isNull, or, sum } from "drizzle-orm";
+import { and, count, desc, eq, gte, gt, inArray, isNull, lte, or, sum } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertOffer, InsertProfile, InsertUser, User, auditLogs, cardInquiries, cardItems, cardMedia, demoProfileSettings, leads, offerEvents, offers, packRequests, permissions, profileLinks, profiles, rolePermissions, roles, scanEvents, smartCodes, usageLogs, users, workspaceMembers, workspaces, organizations } from "../drizzle/schema";
+import { InsertOffer, InsertProfile, InsertUser, User, auditLogs, cardInquiries, cardItems, cardMedia, demoProfileSettings, editionTrials, inquiries, leads, offerEvents, offers, packRequests, permissions, profileLinks, profiles, rolePermissions, roles, scanEvents, smartCodes, usageLogs, users, workspaceMembers, workspaces, organizations } from "../drizzle/schema";
 import { ENV } from './_core/env';
+import { createTrialActivation, getTrialSnapshot } from "./trial";
+import { normalizeEdition } from "@shared/edition";
+
+const TAPDZ_EDITION = normalizeEdition(process.env.TAPDZ_EDITION);
 
 let _db: ReturnType<typeof drizzle> | null = null;
 
@@ -37,8 +41,29 @@ export async function getUserByOpenId(openId: string): Promise<User | undefined>
   return result[0];
 }
 
+export async function ensureLocalDevelopmentUser(): Promise<User> {
+  const openId = "local-developer";
+  await upsertUser({
+    openId,
+    name: "Local Developer",
+    email: "developer@localhost",
+    loginMethod: "local",
+  });
+
+  const user = await getUserByOpenId(openId);
+  if (!user) throw new Error("Local development user could not be loaded.");
+
+  let workspace = (await listWorkspacesForUser(user.id))[0];
+  if (!workspace) {
+    workspace = await createWorkspaceForUser(user.id, "Local Development");
+  }
+
+  return user;
+}
+
 export async function getPublicProfile(slug: string) {
   const db = await getDb(); if (!db) throw new Error("Database is not available");
+  if (TAPDZ_EDITION === "demo" && (await getEditionTrial()).trialStatus === "expired") return undefined;
   const profileResult = await db.select().from(profiles).where(eq(profiles.slug, slug)).limit(1);
   const profile = profileResult[0];
   if (!profile || profile.status !== "active") return undefined;
@@ -50,6 +75,7 @@ export async function getPublicProfile(slug: string) {
 
 export async function getPublicProfileById(profileId: number) {
   const db = await getDb(); if (!db) throw new Error("Database is not available");
+  if (TAPDZ_EDITION === "demo" && (await getEditionTrial()).trialStatus === "expired") return undefined;
   const result = await db.select().from(profiles).where(and(eq(profiles.id, profileId), eq(profiles.status, "active"))).limit(1);
   return result[0];
 }
@@ -128,6 +154,121 @@ export async function getWorkspaceRole(userId: number, workspaceId: number) {
   const result = await db.select({ roleKey: workspaceMembers.roleKey }).from(workspaceMembers)
     .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId))).limit(1);
   return result[0]?.roleKey;
+}
+
+export async function getEditionTrial(now = new Date()) {
+  if (TAPDZ_EDITION === "complete") {
+    return {
+      edition: "complete" as const,
+      trialStatus: "complete" as const,
+      activatedAt: null,
+      trialEndsAt: null,
+      remainingMs: null,
+      serverNow: now,
+    };
+  }
+
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available to load the demo trial.");
+
+  await db.insert(editionTrials).values({ id: 1 }).onDuplicateKeyUpdate({ set: { id: 1 } });
+  const result = await db.select({
+    trialStatus: editionTrials.trialStatus,
+    activatedAt: editionTrials.activatedAt,
+    trialEndsAt: editionTrials.trialEndsAt,
+  }).from(editionTrials).where(eq(editionTrials.id, 1)).limit(1);
+
+  const trial = result[0];
+  if (!trial) throw new Error("Demo edition trial record is unavailable.");
+  if (trial.trialStatus === "active" && trial.trialEndsAt && now.getTime() >= trial.trialEndsAt.getTime()) {
+    await db.update(editionTrials).set({ trialStatus: "expired" })
+      .where(and(eq(editionTrials.id, 1), eq(editionTrials.trialStatus, "active"), lte(editionTrials.trialEndsAt, now)));
+    return {
+      edition: "demo" as const,
+      trialStatus: "expired" as const,
+      activatedAt: trial.activatedAt,
+      trialEndsAt: trial.trialEndsAt,
+      remainingMs: 0,
+      serverNow: now,
+    };
+  }
+
+  if (trial.trialStatus === "active" && trial.activatedAt && trial.trialEndsAt) {
+    return {
+      edition: "demo" as const,
+      trialStatus: "active" as const,
+      activatedAt: trial.activatedAt,
+      trialEndsAt: trial.trialEndsAt,
+      remainingMs: Math.max(0, trial.trialEndsAt.getTime() - now.getTime()),
+      serverNow: now,
+    };
+  }
+
+  return {
+    edition: "demo" as const,
+    trialStatus: "not_started" as const,
+    activatedAt: null,
+    trialEndsAt: null,
+    remainingMs: null,
+    serverNow: now,
+  };
+}
+
+export async function activateEditionTrial(userId: number) {
+  if (TAPDZ_EDITION === "complete") {
+    throw new Error("Demo trial activation is unavailable in the complete edition.");
+  }
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const activation = createTrialActivation(new Date());
+  await db.insert(editionTrials).values({ id: 1 }).onDuplicateKeyUpdate({ set: { id: 1 } });
+  const result = await db.update(editionTrials).set({
+    trialStatus: activation.trialStatus,
+    activatedAt: activation.activatedAt,
+    trialEndsAt: activation.trialEndsAt,
+    activatedBy: userId,
+  }).where(and(eq(editionTrials.id, 1), eq(editionTrials.trialStatus, "not_started")));
+  const affected = Array.isArray(result) ? result[0]?.affectedRows : 0;
+  if (!affected) {
+    const existing = await getEditionTrial();
+    if (existing.trialStatus === "expired") throw new Error("The demo trial has already expired.");
+    if (existing.trialStatus === "active") return existing;
+  }
+  return getEditionTrial();
+}
+
+export async function requireEditionTrialWritable() {
+  if (TAPDZ_EDITION === "complete") return;
+  const trial = await getEditionTrial();
+  if (trial.trialStatus === "expired") throw new Error("DEMO_TRIAL_EXPIRED");
+}
+
+export async function getWorkspaceTrial(workspaceId: number, now = new Date()) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  const result = await db.select({
+    workspaceId: workspaces.id,
+    trialStatus: workspaces.trialStatus,
+    activatedAt: workspaces.activatedAt,
+    trialEndsAt: workspaces.trialEndsAt,
+    handoverState: workspaces.handoverState,
+    handoverAcceptedAt: workspaces.handoverAcceptedAt,
+  }).from(workspaces).where(eq(workspaces.id, workspaceId)).limit(1);
+  const trial = result[0];
+  if (!trial) return undefined;
+  const snapshot = getTrialSnapshot(trial, now);
+  if (trial.trialStatus === "active" && snapshot.trialStatus === "expired") {
+    await db.update(workspaces).set({ trialStatus: "expired", handoverState: "completed" })
+      .where(and(eq(workspaces.id, workspaceId), eq(workspaces.trialStatus, "active"), lte(workspaces.trialEndsAt, now)));
+  }
+  return { ...snapshot, workspaceId: trial.workspaceId };
+}
+
+export async function activateWorkspaceTrial(workspaceId: number) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  const activation = createTrialActivation(new Date());
+  await db.update(workspaces).set(activation)
+    .where(and(eq(workspaces.id, workspaceId), eq(workspaces.trialStatus, "not_started")));
+  return getWorkspaceTrial(workspaceId);
 }
 
 export async function hasWorkspacePermission(userId: number, workspaceId: number, permissionKey: string) {
@@ -389,6 +530,18 @@ export async function createCardInquiry(input: { workspaceId: number | null; pro
   });
 }
 
+export async function createCustomerInquiry(input: { profileSlug: string; customerName: string; customerPhone: string; message: string }) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  const profile = await db.select({ id: profiles.id }).from(profiles).where(eq(profiles.slug, input.profileSlug)).limit(1);
+  const result = await db.insert(inquiries).values({ ...input, profileId: profile[0]?.id ?? null });
+  return Number(result[0].insertId);
+}
+
+export async function listCustomerInquiries() {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  return db.select().from(inquiries).orderBy(desc(inquiries.createdAt)).limit(200);
+}
+
 export async function listInquiriesForWorkspace(workspaceId: number) {
   const db = await getDb(); if (!db) return [];
   return db.select().from(cardInquiries).where(eq(cardInquiries.workspaceId, workspaceId)).orderBy(desc(cardInquiries.createdAt)).limit(200);
@@ -431,6 +584,54 @@ export async function getOfferBySlug(slug: string) {
   return { offer, codes };
 }
 
+export async function getActiveOfferById(offerId: number) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  const result = await db.select({ id: offers.id }).from(offers).where(and(
+    eq(offers.id, offerId),
+    eq(offers.status, "active"),
+    or(isNull(offers.expiresAt), gt(offers.expiresAt, new Date())),
+  )).limit(1);
+  return result[0];
+}
+
+export async function getPublicOfferBySlug(slug: string) {
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  const result = await db.select().from(offers).where(and(eq(offers.slug, slug), eq(offers.status, "active"))).limit(1);
+  const offer = result[0];
+  if (!offer) return null;
+
+  if (offer.expiresAt && offer.expiresAt.getTime() <= Date.now()) {
+    return {
+      status: "expired" as const,
+      offer: {
+        id: offer.id,
+        businessName: offer.businessName,
+        title: offer.title,
+        expiresAt: offer.expiresAt,
+        location: offer.location,
+      },
+    };
+  }
+
+  const codes = (await db.select().from(smartCodes).where(eq(smartCodes.offerId, offer.id))).filter(code => code.codeType === "qr");
+  return { status: "active" as const, offer, codes };
+}
+
+export async function getOfferAnalytics(ownerId: number) {
+  const owned = await getOfferForOwner(ownerId);
+  if (!owned) return { views: 0, claims: 0, redemptions: 0, clicks: 0 };
+  const db = await getDb(); if (!db) throw new Error("Database is not available");
+  const rows = await db.select({ eventType: offerEvents.eventType, total: count() })
+    .from(offerEvents).where(eq(offerEvents.offerId, owned.offer.id)).groupBy(offerEvents.eventType);
+  const totals = new Map(rows.map(row => [row.eventType, Number(row.total)]));
+  return {
+    views: totals.get("view") ?? 0,
+    claims: totals.get("claim") ?? 0,
+    redemptions: totals.get("redeem") ?? 0,
+    clicks: totals.get("click") ?? 0,
+  };
+}
+
 export async function getOfferForOwner(ownerId: number) {
   const db = await getDb(); if (!db) return null;
   const result = await db.select().from(offers).where(eq(offers.ownerId, ownerId)).orderBy(desc(offers.updatedAt)).limit(1);
@@ -444,7 +645,8 @@ export async function upsertOffer(ownerId: number, input: Omit<InsertOffer, "own
   const db = await getDb(); if (!db) throw new Error("Database is not available");
   const existing = await getOfferForOwner(ownerId);
   if (existing) {
-    await db.update(offers).set(input).where(eq(offers.id, existing.offer.id));
+    const { slug: _immutableSlug, ...changes } = input;
+    await db.update(offers).set(changes).where(eq(offers.id, existing.offer.id));
     return (await getOfferForOwner(ownerId))!;
   }
   const result = await db.insert(offers).values({ ...input, ownerId });

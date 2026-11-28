@@ -17,12 +17,16 @@ export default function Offer() {
   const persisted = trpc.offers.publicBySlug.useQuery({ slug });
   const track = trpc.offers.track.useMutation();
   const requestPack = trpc.packRequests.create.useMutation();
-  const offer = persisted.data?.offer;
+  const offer = persisted.data?.status === "active" ? persisted.data.offer : undefined;
   const isBogotaOffer = slug === "bogota-offer";
   const backHref = isBogotaOffer ? "/p/wiam-mini-manage" : "/";
 
   if (persisted.isLoading) {
     return <div className="offer-page"><header className="offer-topbar"><Link href="/" className="brand"><span className="profile-brand-mark">⌁</span><span>TAP<span>DZ</span></span></Link><div className="offer-header-actions"><LanguageSwitcher /></div></header><main className="offer-main offer-empty"><div className="offer-brand-mark">⌁</div><h1>Loading offer…</h1><p className="offer-lead">Checking the latest campaign details.</p></main></div>;
+  }
+
+  if (persisted.data?.status === "expired") {
+    return <div className="offer-page"><header className="offer-topbar"><Link href="/" className="brand"><span className="profile-brand-mark">⌁</span><span>TAP<span>DZ</span></span></Link><div className="offer-header-actions"><LanguageSwitcher /></div></header><main className="offer-main offer-empty"><div className="offer-brand-mark">{persisted.data.offer.businessName.slice(0, 2).toUpperCase()}</div><span className="eyebrow">{persisted.data.offer.businessName}</span><h1>This offer has ended</h1><p className="offer-lead">{persisted.data.offer.title}</p><Link className="offer-primary" href={backHref}>{isBogotaOffer ? "Back to Bogota profile" : "Back to TapDZ"}</Link></main></div>;
   }
 
   if (!offer) {

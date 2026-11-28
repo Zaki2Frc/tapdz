@@ -155,6 +155,12 @@ function vitePluginManusDebugCollector(): Plugin {
 function vitePluginPublicPlatformConfig(): Plugin {
   return {
     name: "manus-public-platform-config",
+    transformIndexHtml(html) {
+      return {
+        html,
+        tags: [{ tag: "script", attrs: { src: "/api/platform/config.js" }, injectTo: "head" }],
+      };
+    },
     configureServer(server) {
       server.middlewares.use("/api/platform/config.js", (_req, res) => {
         res.setHeader("Content-Type", "application/javascript");
@@ -172,6 +178,11 @@ const plugins = [vitePluginPublicPlatformConfig(), react(), tailwindcss(), jsxLo
 
 export default defineConfig({
   plugins,
+  define: {
+    "import.meta.env.VITE_TAPDZ_EDITION": JSON.stringify(
+      process.env.TAPDZ_EDITION === "demo" ? "demo" : "complete"
+    ),
+  },
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "client", "src"),
@@ -185,6 +196,15 @@ export default defineConfig({
   build: {
     outDir: path.resolve(import.meta.dirname, "dist/public"),
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          react: ["react", "react-dom"],
+          charts: ["recharts"],
+          motion: ["framer-motion"],
+        },
+      },
+    },
   },
   server: {
     host: true,

@@ -1,5 +1,7 @@
 import type { CreateExpressContextOptions } from "@trpc/server/adapters/express";
 import type { User } from "../../drizzle/schema";
+import * as db from "../db";
+import { getLocalDevelopmentUser, isLocalDevelopmentAuthEnabled } from "./localDevelopment";
 import { sdk } from "./sdk";
 
 export type TrpcContext = {
@@ -7,6 +9,8 @@ export type TrpcContext = {
   res: CreateExpressContextOptions["res"];
   user: User | null;
 };
+
+let localDeveloperUser: Promise<User> | undefined;
 
 export async function createContext(
   opts: CreateExpressContextOptions
@@ -18,6 +22,18 @@ export async function createContext(
   } catch (error) {
     // Authentication is optional for public procedures.
     user = null;
+  }
+
+  if (!user && isLocalDevelopmentAuthEnabled()) {
+    if (!process.env.DATABASE_URL?.trim()) {
+      user = getLocalDevelopmentUser();
+    } else {
+      localDeveloperUser ??= db.ensureLocalDevelopmentUser().catch(error => {
+        localDeveloperUser = undefined;
+        throw error;
+      });
+      user = await localDeveloperUser;
+    }
   }
 
   return {

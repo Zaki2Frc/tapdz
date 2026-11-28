@@ -70,9 +70,25 @@ export const workspaces = mysqlTable("workspaces", {
   organizationId: int("organizationId").notNull().references(() => organizations.id, { onDelete: "cascade" }),
   name: varchar("name", { length: 140 }).notNull(),
   slug: varchar("slug", { length: 100 }).notNull(),
+  trialStatus: mysqlEnum("trialStatus", ["not_started", "active", "expired"]).default("not_started").notNull(),
+  activatedAt: timestamp("activatedAt"),
+  trialEndsAt: timestamp("trialEndsAt"),
+  handoverState: mysqlEnum("handoverState", ["pending", "accepted", "completed"]).default("pending").notNull(),
+  handoverAcceptedAt: timestamp("handoverAcceptedAt"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, table => [uniqueIndex("workspaces_organization_slug_unique").on(table.organizationId, table.slug)]);
+
+export const editionTrials = mysqlTable("edition_trials", {
+  id: int("id").primaryKey(),
+  edition: mysqlEnum("edition", ["demo"]).default("demo").notNull(),
+  trialStatus: mysqlEnum("trialStatus", ["not_started", "active", "expired"]).default("not_started").notNull(),
+  activatedAt: timestamp("activatedAt"),
+  trialEndsAt: timestamp("trialEndsAt"),
+  activatedBy: int("activatedBy").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
 
 export const workspaceMembers = mysqlTable("workspace_members", {
   id: int("id").autoincrement().primaryKey(),
@@ -142,6 +158,20 @@ export const cardInquiries = mysqlTable("card_inquiries", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, table => [index("card_inquiries_workspace_created_idx").on(table.workspaceId, table.createdAt)]);
+
+export const inquiries = mysqlTable("inquiries", {
+  id: int("id").autoincrement().primaryKey(),
+  profileId: int("profileId").references(() => profiles.id, { onDelete: "set null" }),
+  profileSlug: varchar("profileSlug", { length: 80 }).notNull(),
+  customerName: varchar("customerName", { length: 140 }).notNull(),
+  customerPhone: varchar("customerPhone", { length: 40 }).notNull(),
+  message: text("message").notNull(),
+  status: mysqlEnum("status", ["new", "contacted", "closed"]).default("new").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, table => [
+  index("inquiries_profile_created_idx").on(table.profileSlug, table.createdAt),
+  index("inquiries_status_created_idx").on(table.status, table.createdAt),
+]);
 
 export const auditLogs = mysqlTable("audit_logs", {
   id: int("id").autoincrement().primaryKey(),

@@ -10,12 +10,13 @@ export { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
 // `state` it sends. Do NOT call it during render (no `href={startLogin()}` /
 // `loginUrl={...}`): each call overwrites the cookie, so a stray render-phase
 // call would desync it from an in-flight login and the callback would reject it
-// with "invalid oauth state". It returns void by design, so there is no URL to
-// stash across renders.
+// with "invalid oauth state". It returns whether OAuth is configured, not a URL
+// to stash across renders.
 export const startLogin = () => {
+  if (!window.__MANUS_CONFIG__?.oauthEnabled) return false;
   const oauthPortalUrl = window.__MANUS_CONFIG__?.oauthPortalUrl;
   const appId = window.__MANUS_CONFIG__?.projectId;
-  if (!oauthPortalUrl || !appId) throw new Error("Manus login is not configured");
+  if (!oauthPortalUrl || !appId) return false;
   const redirectUri = `${window.location.origin}/api/oauth/callback`;
 
   const nonce = crypto.randomUUID();
@@ -29,4 +30,5 @@ export const startLogin = () => {
   url.searchParams.set("responseType", "code");
 
   window.location.href = url.toString();
+  return true;
 };

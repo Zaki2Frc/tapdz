@@ -101,16 +101,30 @@ const messages = {
 
 type MessageKey = keyof typeof messages.en;
 
+function getStoredLocale(): Locale {
+  try {
+    const storedLocale = localStorage.getItem("tapdz-locale");
+    return storedLocale === "fr" || storedLocale === "ar" ? storedLocale : "en";
+  } catch {
+    return "en";
+  }
+}
+
+function storeLocale(locale: Locale) {
+  try {
+    localStorage.setItem("tapdz-locale", locale);
+  } catch {
+    // Locale changes still work for this session when storage is unavailable.
+  }
+}
+
 const LocaleContext = createContext<{ locale: Locale; setLocale: (locale: Locale) => void; t: (key: MessageKey) => string }>({
   locale: "en", setLocale: () => undefined, t: key => messages.en[key]
 });
 
 export function LocaleProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>(() => {
-    const storedLocale = localStorage.getItem("tapdz-locale");
-    return storedLocale === "fr" || storedLocale === "ar" ? storedLocale : "en";
-  });
-  const setLocale = (next: Locale) => { setLocaleState(next); localStorage.setItem("tapdz-locale", next); };
+  const [locale, setLocaleState] = useState<Locale>(getStoredLocale);
+  const setLocale = (next: Locale) => { setLocaleState(next); storeLocale(next); };
   useEffect(() => { document.documentElement.lang = locale; document.documentElement.dir = locale === "ar" ? "rtl" : "ltr"; }, [locale]);
   const value = useMemo(() => ({ locale, setLocale, t: (key: MessageKey) => messages[locale][key] || messages.en[key] }), [locale]);
   return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { jwtVerify } from "jose";
 import { publicPlatformConfig, publicPlatformScript } from "./_core/publicConfig";
+import { isLocalDevelopmentAuthEnabled } from "./_core/localDevelopment";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { sdk } from "./_core/sdk";
 import { listLLMModels } from "./_core/llm";
@@ -11,7 +12,7 @@ afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 describe("current platform integration", () => {
   it("exposes only named public runtime configuration", () => {
     const env = { MANUS_PROJECT_ID: "project-test", MANUS_API_KEY: "server-only-test", MANUS_JWT_SECRET: "signing-only-test", DATABASE_URL: "db-only-test", MANUS_API_BROWSER_KEY: "public-browser-test", MANUS_ANALYTICS_ENDPOINT: "https://analytics.example", MANUS_ANALYTICS_WEBSITE_ID: "site-test" };
-    expect(publicPlatformConfig(env)).toMatchObject({ projectId: "project-test", apiBrowserKey: "public-browser-test" });
+    expect(publicPlatformConfig(env)).toMatchObject({ projectId: "project-test", apiBrowserKey: "public-browser-test", oauthEnabled: false });
     const script = publicPlatformScript(env);
     for (const value of [env.MANUS_API_KEY, env.MANUS_JWT_SECRET, env.DATABASE_URL]) expect(script).not.toContain(value);
     const appended: unknown[] = [];
@@ -20,6 +21,24 @@ describe("current platform integration", () => {
     expect(appended).toHaveLength(0);
     new Function("window", "document", publicPlatformScript({}))({}, fakeDocument);
     expect(appended).toHaveLength(0);
+  });
+  it("enables login only when the OAuth project, portal, and server API are configured", () => {
+    expect(publicPlatformConfig({
+      MANUS_PROJECT_ID: "project-test",
+      MANUS_OAUTH_PORTAL_URL: "https://login.example",
+      MANUS_OAUTH_API_URL: "https://oauth-api.example",
+    }).oauthEnabled).toBe(true);
+    expect(publicPlatformConfig({
+      MANUS_PROJECT_ID: "project-test",
+      MANUS_OAUTH_PORTAL_URL: "https://login.example",
+      MANUS_OAUTH_API_URL: "",
+    }).oauthEnabled).toBe(false);
+  });
+  it("allows local developer authentication only outside production when OAuth API is unset", () => {
+    expect(isLocalDevelopmentAuthEnabled({ NODE_ENV: "development" })).toBe(true);
+    expect(isLocalDevelopmentAuthEnabled({ NODE_ENV: "test", MANUS_OAUTH_API_URL: " " })).toBe(true);
+    expect(isLocalDevelopmentAuthEnabled({ NODE_ENV: "production" })).toBe(false);
+    expect(isLocalDevelopmentAuthEnabled({ NODE_ENV: "development", MANUS_OAUTH_API_URL: "https://oauth.example" })).toBe(false);
   });
   it("does not guess a production API when the project environment is absent", async () => {
     vi.stubEnv("MANUS_API_URL", ""); vi.stubEnv("MANUS_API_KEY", "test-only");

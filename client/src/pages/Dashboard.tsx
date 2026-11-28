@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link } from "wouter";
 import { BarChart3, ExternalLink, LayoutDashboard, LogOut, Plus, ScanLine, Save, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { startLogin } from "@/const";
 import { trpc } from "@/lib/trpc";
 import { LanguageSwitcher, useLocale, type Locale } from "@/lib/i18n";
 import { PUBLIC_HOST } from "@/lib/siteConfig";
+import { getTrialRemainingMs, splitTrialCountdown } from "@/lib/trialCountdown";
+import { getTapDZEdition } from "@/lib/edition";
 
 type CardForm = {
   displayName: string;
@@ -50,6 +53,7 @@ const labels = {
     team: "Members", teamHint: "Add existing TapDZ accounts and manage their workspace roles.", memberEmail: "Member email", addMember: "Add member", removeMember: "Remove", memberAdded: "Member added", deleteCard: "Delete card",
     inquiries: "Contact & order inquiries", noInquiries: "New card inquiries will appear here.", received: "Received", inProgress: "In progress", closed: "Closed", cancelled: "Cancelled",
     media: "Card media", mediaUrl: "HTTPS media URL", mediaAlt: "Image description", addMedia: "Add media",
+    trial: "5-day demo trial", trialPending: "Your 5-day trial has not started yet. It starts only when you activate it—not when your workspace is created or this page is loaded.", startTrial: "Start 5-Day Trial", trialStarting: "Starting…", trialActive: "Trial active", days: "days", hours: "hours", minutes: "minutes", seconds: "seconds", timeRemaining: "Time remaining", handoverAccepted: "Handover accepted", handoverCompleted: "Handover complete", trialExpired: "Your 5-day trial has ended", upgradePrompt: "Continue with the complete TapDZ setup. Contact us to arrange your upgrade and handover.", upgradeAction: "Explore upgrade options", trialOwnerOnly: "Only the workspace owner can start this trial.", createWorkspaceToStartTrial: "Create a workspace to start your 5-day demo trial.", trialStatusLoading: "Loading workspace trial status…", trialLoadError: "Trial status could not be loaded.", trialStarted: "Your five-day trial has started.", signInRequired: "Sign in to access your workspace and trial.", localAuthUnavailable: "Sign-in is unavailable because OAuth is not configured for this local environment.", signIn: "Sign in",
   },
   fr: {
     overview: "Vue d’ensemble", teamCards: "Cartes d’équipe", analytics: "Analytique", logout: "Déconnexion",
@@ -69,6 +73,7 @@ const labels = {
     team: "Membres", teamHint: "Ajoutez des comptes TapDZ existants et gérez leurs rôles dans l’espace.", memberEmail: "E-mail du membre", addMember: "Ajouter", removeMember: "Retirer", memberAdded: "Membre ajouté", deleteCard: "Supprimer la carte",
     inquiries: "Demandes de contact et commandes", noInquiries: "Les nouvelles demandes apparaîtront ici.", received: "Reçue", inProgress: "En cours", closed: "Fermée", cancelled: "Annulée",
     media: "Médias de la carte", mediaUrl: "URL du média HTTPS", mediaAlt: "Description de l’image", addMedia: "Ajouter",
+    trial: "Essai démo de 5 jours", trialPending: "Votre essai de 5 jours n’a pas encore commencé. Il démarre uniquement lorsque vous l’activez, pas à la création de l’espace ou au chargement de cette page.", startTrial: "Démarrer l’essai de 5 jours", trialStarting: "Démarrage…", trialActive: "Essai actif", days: "jours", hours: "heures", minutes: "minutes", seconds: "secondes", timeRemaining: "Temps restant", handoverAccepted: "Transfert accepté", handoverCompleted: "Transfert terminé", trialExpired: "Votre essai de 5 jours est terminé", upgradePrompt: "Poursuivez avec la version complète de TapDZ. Contactez-nous pour organiser la mise à niveau et le transfert.", upgradeAction: "Découvrir les options", trialOwnerOnly: "Seul le propriétaire de l’espace peut démarrer cet essai.", createWorkspaceToStartTrial: "Créez un espace pour démarrer votre essai démo de 5 jours.", trialStatusLoading: "Chargement de l’état de l’essai…", trialLoadError: "Impossible de charger l’état de l’essai.", trialStarted: "Votre essai de cinq jours a commencé.", signInRequired: "Connectez-vous pour accéder à votre espace et à votre essai.", localAuthUnavailable: "La connexion est indisponible : OAuth n’est pas configuré dans cet environnement local.", signIn: "Se connecter",
   },
   ar: {
     overview: "نظرة عامة", teamCards: "بطاقات الفريق", analytics: "التحليلات", logout: "تسجيل الخروج",
@@ -88,8 +93,63 @@ const labels = {
     team: "الأعضاء", teamHint: "أضف حسابات TapDZ الحالية وأدر أدوارها في مساحة العمل.", memberEmail: "بريد العضو", addMember: "إضافة عضو", removeMember: "إزالة", memberAdded: "تمت إضافة العضو", deleteCard: "حذف البطاقة",
     inquiries: "استفسارات التواصل والطلبات", noInquiries: "ستظهر هنا استفسارات البطاقات الجديدة.", received: "جديد", inProgress: "قيد المتابعة", closed: "مغلق", cancelled: "ملغى",
     media: "وسائط البطاقة", mediaUrl: "رابط وسائط HTTPS", mediaAlt: "وصف الصورة", addMedia: "إضافة وسائط",
+    trial: "عرض تجريبي لمدة 5 أيام", trialPending: "لم تبدأ فترتك التجريبية لمدة 5 أيام بعد. تبدأ فقط عند تفعيلها، وليس عند إنشاء مساحة العمل أو تحميل هذه الصفحة.", startTrial: "ابدأ الفترة التجريبية لمدة 5 أيام", trialStarting: "جارٍ البدء…", trialActive: "الفترة التجريبية نشطة", days: "أيام", hours: "ساعات", minutes: "دقائق", seconds: "ثوانٍ", timeRemaining: "الوقت المتبقي", handoverAccepted: "تم قبول التسليم", handoverCompleted: "اكتمل التسليم", trialExpired: "انتهت فترتك التجريبية لمدة 5 أيام", upgradePrompt: "تابع باستخدام نسخة TapDZ الكاملة. تواصل معنا لترتيب الترقية والتسليم.", upgradeAction: "استكشف خيارات الترقية", trialOwnerOnly: "يمكن لمالك مساحة العمل فقط بدء هذه الفترة.", createWorkspaceToStartTrial: "أنشئ مساحة عمل لبدء العرض التجريبي لمدة 5 أيام.", trialStatusLoading: "جارٍ تحميل حالة الفترة التجريبية…", trialLoadError: "تعذر تحميل حالة الفترة التجريبية.", trialStarted: "بدأت فترتك التجريبية لمدة خمسة أيام.", signInRequired: "سجّل الدخول للوصول إلى مساحة العمل والفترة التجريبية.", localAuthUnavailable: "تسجيل الدخول غير متاح لأن OAuth غير مُعدّ في بيئة التطوير المحلية.", signIn: "تسجيل الدخول",
   },
 } as const;
+
+type TrialCopy = Record<keyof typeof labels.en, string>;
+
+function useTrialRemainingMs(trialEndsAt?: Date | null, serverNow?: Date) {
+  const [, forceTick] = useState(0);
+  const syncRef = useRef<{ endTime: number; serverTime: number; monotonicTime: number } | undefined>(undefined);
+  const endTime = trialEndsAt?.getTime();
+  const serverTime = serverNow?.getTime();
+
+  useEffect(() => {
+    if (endTime === undefined || serverTime === undefined) {
+      syncRef.current = undefined;
+      return;
+    }
+
+    syncRef.current = { endTime, serverTime, monotonicTime: performance.now() };
+    const tick = () => forceTick(value => value + 1);
+    const timer = window.setInterval(tick, 1000);
+    window.addEventListener("focus", tick);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", tick);
+    };
+  }, [endTime, serverTime]);
+
+  if (!trialEndsAt || !serverNow) return undefined;
+  const sync = syncRef.current;
+  const elapsed = sync && sync.endTime === endTime && sync.serverTime === serverTime
+    ? performance.now() - sync.monotonicTime
+    : 0;
+  return getTrialRemainingMs(trialEndsAt, serverNow, elapsed);
+}
+
+function TrialCountdown({ remainingMs, locale, copy }: {
+  remainingMs: number;
+  locale: Locale;
+  copy: TrialCopy;
+}) {
+  const parts = splitTrialCountdown(remainingMs);
+  const units = [
+    [copy.days, parts.days],
+    [copy.hours, parts.hours],
+    [copy.minutes, parts.minutes],
+    [copy.seconds, parts.seconds],
+  ] as const;
+  const numberFormat = new Intl.NumberFormat(locale, { minimumIntegerDigits: 2, useGrouping: false });
+
+  return <div className="trial-countdown" role="timer" aria-label={copy.timeRemaining}>
+    {units.map(([label, value]) => <div className="trial-countdown-unit" key={label}>
+      <strong>{numberFormat.format(value)}</strong>
+      <span>{label}</span>
+    </div>)}
+  </div>;
+}
 
 function slugify(value: string) {
   return value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 70);
@@ -97,6 +157,7 @@ function slugify(value: string) {
 
 export default function Dashboard() {
   const { user, loading, logout } = useAuth({ redirectOnUnauthenticated: true });
+  const edition = window.__MANUS_CONFIG__?.edition ?? getTapDZEdition();
   const { locale } = useLocale();
   const copy = labels[locale];
   const utils = trpc.useUtils();
@@ -118,6 +179,17 @@ export default function Dashboard() {
     if (!workspaceId && memberships.length) setWorkspaceId(memberships[0].id);
   }, [workspaceId, memberships]);
   const workspaceProfiles = trpc.profiles.inWorkspace.useQuery({ workspaceId: workspaceId ?? 0 }, { enabled: Boolean(user && workspaceId) });
+  const trial = trpc.edition.trial.useQuery(undefined, {
+    enabled: edition === "demo",
+    refetchInterval: query => query.state.data?.trialStatus === "active" ? 30_000 : false,
+    refetchOnWindowFocus: true,
+  });
+  const remainingTrialMs = useTrialRemainingMs(
+    trial.data?.trialStatus === "active" ? trial.data.trialEndsAt : undefined,
+    trial.data?.trialStatus === "active" ? trial.data.serverNow : undefined,
+  );
+  const trialHasExpired = trial.data?.trialStatus === "expired" ||
+    (trial.data?.trialStatus === "active" && remainingTrialMs === 0);
   const analytics = trpc.workspaces.analytics.useQuery({ workspaceId: workspaceId ?? 0 }, { enabled: Boolean(workspaceId) });
   const activeProfiles = workspaceId ? workspaceProfiles.data ?? [] : legacyProfiles.data ?? [];
   const selectedProfile = activeProfiles.find(profile => profile.id === selectedProfileId);
@@ -131,6 +203,10 @@ export default function Dashboard() {
   );
   const members = trpc.members.list.useQuery({ workspaceId: workspaceId ?? 0 }, { enabled: Boolean(workspaceId) });
   const inquiries = trpc.cardInquiries.mine.useQuery({ workspaceId: workspaceId ?? 0 }, { enabled: Boolean(workspaceId) });
+  const customerInquiries = trpc.customerInquiries.mine.useQuery(undefined, {
+    enabled: user?.role === "admin",
+    refetchInterval: 30_000,
+  });
   const [memberEmail, setMemberEmail] = useState("");
   const createWorkspace = trpc.workspaces.create.useMutation({
     onSuccess: async workspace => {
@@ -138,6 +214,13 @@ export default function Dashboard() {
       setWorkspaceName("");
       await utils.workspaces.mine.invalidate();
       toast.success(copy.workspaceSuccess);
+    },
+    onError: error => toast.error(error.message),
+  });
+  const activateTrial = trpc.edition.activate.useMutation({
+    onSuccess: result => {
+      utils.edition.trial.setData(undefined, result);
+      toast.success(copy.trialStarted);
     },
     onError: error => toast.error(error.message),
   });
@@ -282,7 +365,14 @@ export default function Dashboard() {
   const profileList = useMemo(() => activeProfiles, [activeProfiles]);
   const busy = createProfile.isPending || updateProfile.isPending;
 
-  if (loading || !user) return <div className="dashboard-loading"><div className="loading-signal">⌁</div><p>{copy.workspace}…</p></div>;
+  if (loading) return <div className="dashboard-loading"><div className="loading-signal">⌁</div><p>{copy.workspace}…</p></div>;
+  if (!user) return <main className="dashboard-auth-state" dir={locale === "ar" ? "rtl" : "ltr"}>
+    <Link href="/" className="brand"><span className="profile-brand-mark">⌁</span><span>TAP<span>DZ</span></span></Link>
+    <h1>{copy.signInRequired}</h1>
+    {window.__MANUS_CONFIG__?.oauthEnabled
+      ? <button className="button button-gold" onClick={() => startLogin()}>{copy.signIn}</button>
+      : <p role="status">{copy.localAuthUnavailable}</p>}
+  </main>;
   return <div className="app-dashboard">
     <aside className="app-sidebar">
       <Link href="/" className="brand"><span className="profile-brand-mark">⌁</span><span>TAP<span>DZ</span></span></Link>
@@ -309,6 +399,29 @@ export default function Dashboard() {
           <Link className="outline-button" href="/shop"><ScanLine size={16} /> QR campaign kit</Link>
         </div>
       </div>
+      {edition === "demo" && <section className={`trial-handover-panel trial-${trial.data?.trialStatus ?? "loading"}`} dir={locale === "ar" ? "rtl" : "ltr"}>
+        <div>
+          <span className="eyebrow">{copy.trial}</span>
+          {!workspaceId ? workspaces.isLoading ? <p>{copy.trialStatusLoading}</p> : workspaces.isError ? <p role="alert">{copy.trialLoadError} {workspaces.error.message}</p> : memberships.length ? <p>{copy.trialStatusLoading}</p> : <>
+            <p>{copy.createWorkspaceToStartTrial}</p>
+            <button className="button button-gold" onClick={() => document.getElementById("trial-workspace-name")?.focus()}>{copy.createWorkspace}</button>
+          </> : trial.isLoading ? <p>{copy.trialStatusLoading}</p> : trial.isError ? <p role="alert">{copy.trialLoadError} {trial.error.message}</p> : trial.data?.trialStatus === "not_started" ? <>
+            <p>{copy.trialPending}</p>
+            {["owner", "admin"].includes(currentWorkspace?.roleKey ?? "") && <button className="button button-gold" disabled={activateTrial.isPending} onClick={() => activateTrial.mutate()}>{activateTrial.isPending ? copy.trialStarting : copy.startTrial}</button>}
+            {currentWorkspace && currentWorkspace.roleKey !== "owner" && <p>{copy.trialOwnerOnly}</p>}
+          </> : trialHasExpired ? <>
+            <strong>{copy.trialExpired}</strong>
+            <p>{copy.upgradePrompt} · {copy.handoverCompleted}</p>
+            <a className="button button-gold" href="/#pricing">{copy.upgradeAction}</a>
+          </> : trial.data?.trialStatus === "active" ? <>
+            <strong>{copy.trialActive}</strong>
+            <p>{copy.timeRemaining} · {copy.handoverAccepted}</p>
+            {remainingTrialMs !== undefined
+              ? <TrialCountdown remainingMs={remainingTrialMs} locale={locale} copy={copy} />
+              : <p role="alert">{copy.trialLoadError}</p>}
+          </> : null}
+        </div>
+      </section>}
       <div className="dash-stat-grid">
         <div><span>{copy.views}</span><strong>{analytics.data?.views ?? "—"}</strong><small>{workspaceId ? copy.lastThirtyDays : copy.connect}</small></div>
         <div><span>{copy.clicks}</span><strong>{analytics.data?.clicks ?? "—"}</strong><small>{workspaceId ? copy.lastThirtyDays : copy.connect}</small></div>
@@ -317,7 +430,7 @@ export default function Dashboard() {
       {!memberships.length && <section className="cards-panel workspace-create-panel">
         <div><span className="eyebrow">{copy.workspace}</span><h2>{copy.createWorkspace}</h2><p>{copy.workspaceRequired}</p></div>
         <form onSubmit={event => { event.preventDefault(); createWorkspace.mutate({ name: workspaceName }); }}>
-          <input required minLength={2} maxLength={140} value={workspaceName} onChange={event => setWorkspaceName(event.target.value)} placeholder={copy.workspaceName} aria-label={copy.workspaceName} />
+          <input id="trial-workspace-name" required minLength={2} maxLength={140} value={workspaceName} onChange={event => setWorkspaceName(event.target.value)} placeholder={copy.workspaceName} aria-label={copy.workspaceName} />
           <button className="button button-gold" disabled={createWorkspace.isPending}><Plus size={16} /> {copy.createWorkspace}</button>
         </form>
       </section>}
@@ -435,6 +548,18 @@ export default function Dashboard() {
           </article>)}
         </div> : <p className="inquiry-empty">{copy.noInquiries}</p>}
       </section>}
+     {user.role === "admin" && <section className="cards-panel inquiry-panel">
+       <div className="panel-heading"><div><h2>Bogota customer inquiries</h2><p>Messages submitted from the public Bogota profile.</p></div></div>
+       {customerInquiries.isLoading ? <div className="empty-card">Loading customer inquiries…</div> : customerInquiries.isError ? <p className="inquiry-empty">Customer inquiries could not be loaded.</p> : customerInquiries.data?.length ? <div className="inquiry-list">
+         {customerInquiries.data.map(inquiry => <article className="inquiry-row" key={inquiry.id}>
+           <div className="inquiry-content">
+             <div><strong>{inquiry.customerName}</strong><span>Bogota · {new Date(inquiry.createdAt).toLocaleDateString(locale)} · {inquiry.status}</span></div>
+             <p>{inquiry.message}</p>
+             <div className="inquiry-contact"><a href={`tel:${inquiry.customerPhone}`}>{inquiry.customerPhone}</a></div>
+           </div>
+         </article>)}
+       </div> : <p className="inquiry-empty">No customer inquiries yet.</p>}
+     </section>}
     </main>
   </div>;
 }

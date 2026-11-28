@@ -1,20 +1,24 @@
 import { z } from "zod";
 import { normalizeAlgerianMobile } from "@shared/phone";
 import { parseOfferDetails } from "@shared/offerPacks";
+import { normalizeEdition } from "@shared/edition";
 import { allowRequest } from "./rateLimit";
 import { TRPCError } from "@trpc/server";
 import { COOKIE_NAME } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
-import { addOfferEvent, addScanEvent, addWorkspaceMemberByEmail, createCardInquiry, createCardItem, createCardMedia, createLead, createPackRequest, createWorkspaceForUser, deleteCardItem, deleteCardMedia, deleteWorkspaceForUser, deleteWorkspaceProfile, getDemoProfileImage, getOfferBySlug, getOfferForOwner, getProfileInWorkspace, getPublicProfile, getPublicProfileById, getWorkspaceAnalytics, getWorkspaceRole, hasWorkspacePermission, listCardItems, listCardMedia, listInquiriesForWorkspace, listPackRequestsForOffer, listProfilesForOwner, listProfilesInWorkspace, listWorkspaceMembers, listWorkspacesForUser, removeWorkspaceMember, removeDemoProfileImage, saveDemoProfileImage, setCardInquiryStatus, setPackRequestStatus, setWorkspaceMemberRole, updateCardItem, updateCardMedia, updateWorkspaceForUser, updateWorkspaceProfile, upsertOffer, createWorkspaceProfile } from "./db";
+import { getLocalDevelopmentTrial, getLocalDevelopmentWorkspace, isLocalDevelopmentFallback, LOCAL_DEVELOPMENT_WORKSPACE_ID } from "./_core/localDevelopment";
+import { activateEditionTrial, addOfferEvent, addScanEvent, addWorkspaceMemberByEmail, createCardInquiry, createCardItem, createCardMedia, createCustomerInquiry, createLead, createPackRequest, createWorkspaceForUser, deleteCardItem, deleteCardMedia, deleteWorkspaceForUser, deleteWorkspaceProfile, getActiveOfferById, getDemoProfileImage, getEditionTrial, getOfferAnalytics, getOfferBySlug, getOfferForOwner, getProfileInWorkspace, getPublicOfferBySlug, getPublicProfile, getPublicProfileById, getWorkspaceAnalytics, getWorkspaceRole, getWorkspaceTrial, hasWorkspacePermission, listCardItems, listCardMedia, listCustomerInquiries, listInquiriesForWorkspace, listPackRequestsForOffer, listProfilesForOwner, listProfilesInWorkspace, listWorkspaceMembers, listWorkspacesForUser, removeWorkspaceMember, removeDemoProfileImage, requireEditionTrialWritable, saveDemoProfileImage, setCardInquiryStatus, setPackRequestStatus, setWorkspaceMemberRole, updateCardItem, updateCardMedia, updateWorkspaceForUser, updateWorkspaceProfile, upsertOffer, createWorkspaceProfile } from "./db";
 import { storagePut } from "./storage";
 import type { TrpcContext } from "./_core/context";
+import { notifyOwner } from "./_core/notification";
+import { decodeProfileImageDataUri } from "./profileImage";
 
 /** Largest stored offer text: the summary plus up to five packs saved as JSON (see shared/offerPacks.ts). */
 export const MAX_OFFER_DETAILS_LENGTH = 8000;
 
-const clientIp = (ctx: TrpcContext) => String(ctx.req.headers["x-forwarded-for"] ?? ctx.req.socket?.remoteAddress ?? "unknown").split(",")[0].trim();
+const clientIp = (ctx: TrpcContext) => ctx.req.ip || ctx.req.socket?.remoteAddress || "unknown";
 const httpUrl = z.string().url().max(2048).refine(value => /^https?:\/\//i.test(value), "URL must use HTTP or HTTPS.");
 const mediaUrl = z.string().url().max(2048).refine(value => /^https:\/\//i.test(value), "Media URL must use HTTPS.").or(z.string().regex(/^\/manus-storage\/(?!.*\.\.)[A-Za-z0-9._/-]+$/));
 const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/);
@@ -34,12 +38,44 @@ async function requireWorkspaceRole(userId: number, workspaceId: number, permiss
     manage: "members.manage",
     inquiries: "inquiries.read",
   }[permission];
+  if (permission !== "read") {
+    try {
+      await requireEditionTrialWritable();
+    } catch (error) {
+      if (error instanceof Error && error.message === "DEMO_TRIAL_EXPIRED") {
+        throw new TRPCError({ code: "FORBIDDEN", message: "The TapDZ demo trial has expired. Upgrade to continue." });
+      }
+      throw error;
+    }
+  }
   if (!await hasWorkspacePermission(userId, workspaceId, permissionKey)) throw new TRPCError({ code: "FORBIDDEN", message: "Your workspace role does not allow this action." });
   return role;
 }
 
 export const appRouter = router({
   system: systemRouter,
+  edition: router({
+    trial: publicProcedure.query(() => getEditionTrial()),
+    activate: protectedProcedure.mutation(async ({ ctx }) => {
+      if (normalizeEdition(process.env.TAPDZ_EDITION) === "complete") {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Trial activation is not available in the complete edition." });
+      }
+      const isTapDZAdmin = ctx.user.role === "admin";
+      const workspacesForUser = isTapDZAdmin ? [] : await listWorkspacesForUser(ctx.user.id);
+      const isWorkspaceOwner = workspacesForUser.some(workspace => workspace.roleKey === "owner");
+      if (!isTapDZAdmin && !isWorkspaceOwner) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Only a TapDZ administrator or workspace owner can activate the demo trial." });
+      }
+      try {
+        return await activateEditionTrial(ctx.user.id);
+      } catch (error) {
+        if (error instanceof Error && error.message.includes("already expired")) {
+          throw new TRPCError({ code: "CONFLICT", message: "The demo trial has already expired." });
+        }
+        throw error;
+      }
+    }),
+  }),
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
     logout: publicProcedure.mutation(({ ctx }) => {
@@ -49,11 +85,36 @@ export const appRouter = router({
     }),
   }),
   workspaces: router({
-    mine: protectedProcedure.query(({ ctx }) => listWorkspacesForUser(ctx.user.id)),
+    mine: protectedProcedure.query(({ ctx }) => isLocalDevelopmentFallback(ctx.user) ? [getLocalDevelopmentWorkspace()] : listWorkspacesForUser(ctx.user.id)),
     create: protectedProcedure.input(z.object({ name: z.string().trim().min(2).max(140) })).mutation(({ ctx, input }) => createWorkspaceForUser(ctx.user.id, input.name)),
     analytics: protectedProcedure.input(z.object({ workspaceId: z.number().int().positive() })).query(async ({ ctx, input }) => {
+      if (isLocalDevelopmentFallback(ctx.user) && input.workspaceId === LOCAL_DEVELOPMENT_WORKSPACE_ID) {
+        return { views: 0, clicks: 0, inquiries: 0 };
+      }
       await requireWorkspaceRole(ctx.user.id, input.workspaceId, "read");
       return getWorkspaceAnalytics(input.workspaceId);
+    }),
+    trial: protectedProcedure.input(z.object({ workspaceId: z.number().int().positive() })).query(async ({ ctx, input }) => {
+      if (normalizeEdition(process.env.TAPDZ_EDITION) === "complete") return getEditionTrial();
+      if (isLocalDevelopmentFallback(ctx.user)) {
+        const trial = getLocalDevelopmentTrial(input.workspaceId);
+        if (trial) return trial;
+        throw new TRPCError({ code: "NOT_FOUND", message: "Workspace not found." });
+      }
+      await requireWorkspaceRole(ctx.user.id, input.workspaceId, "read");
+      const trial = await getWorkspaceTrial(input.workspaceId);
+      if (!trial) throw new TRPCError({ code: "NOT_FOUND", message: "Workspace not found." });
+      return trial;
+    }),
+    activateTrial: protectedProcedure.input(z.object({ workspaceId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      if (normalizeEdition(process.env.TAPDZ_EDITION) === "complete") {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Trial activation is not available in the complete edition." });
+      }
+      const role = await requireWorkspaceRole(ctx.user.id, input.workspaceId, "manage");
+      if (role !== "owner") throw new TRPCError({ code: "FORBIDDEN", message: "Only the workspace owner can accept the handover and start the trial." });
+      const trial = await activateEditionTrial(ctx.user.id);
+      if (trial.trialStatus === "expired") throw new TRPCError({ code: "CONFLICT", message: "This workspace trial has already expired." });
+      return trial;
     }),
     update: protectedProcedure.input(z.object({ workspaceId: z.number().int().positive(), name: z.string().trim().min(2).max(140) })).mutation(async ({ ctx, input }) => {
       await requireWorkspaceRole(ctx.user.id, input.workspaceId, "manage");
@@ -69,6 +130,7 @@ export const appRouter = router({
   }),
   members: router({
     list: protectedProcedure.input(z.object({ workspaceId: z.number().int().positive() })).query(async ({ ctx, input }) => {
+      if (isLocalDevelopmentFallback(ctx.user) && input.workspaceId === LOCAL_DEVELOPMENT_WORKSPACE_ID) return [];
       await requireWorkspaceRole(ctx.user.id, input.workspaceId, "read");
       return listWorkspaceMembers(input.workspaceId);
     }),
@@ -103,8 +165,9 @@ export const appRouter = router({
       await addScanEvent({ ...input, userAgent: ctx.req.headers["user-agent"] });
       return { success: true } as const;
     }),
-    mine: protectedProcedure.query(async ({ ctx }) => listProfilesForOwner(ctx.user.id)),
+    mine: protectedProcedure.query(async ({ ctx }) => isLocalDevelopmentFallback(ctx.user) ? [] : listProfilesForOwner(ctx.user.id)),
     inWorkspace: protectedProcedure.input(z.object({ workspaceId: z.number().int().positive() })).query(async ({ ctx, input }) => {
+      if (isLocalDevelopmentFallback(ctx.user) && input.workspaceId === LOCAL_DEVELOPMENT_WORKSPACE_ID) return [];
       await requireWorkspaceRole(ctx.user.id, input.workspaceId, "read");
       return listProfilesInWorkspace(input.workspaceId);
     }),
@@ -266,6 +329,7 @@ export const appRouter = router({
       return { success: true as const, id };
     }),
     mine: protectedProcedure.input(z.object({ workspaceId: z.number().int().positive() })).query(async ({ ctx, input }) => {
+      if (isLocalDevelopmentFallback(ctx.user) && input.workspaceId === LOCAL_DEVELOPMENT_WORKSPACE_ID) return [];
       await requireWorkspaceRole(ctx.user.id, input.workspaceId, "inquiries");
       return listInquiriesForWorkspace(input.workspaceId);
     }),
@@ -279,15 +343,36 @@ export const appRouter = router({
       return { success: true as const };
     }),
   }),
+  customerInquiries: router({
+    create: publicProcedure.input(z.object({
+      profileSlug: z.literal("wiam-mini-manage"),
+      customerName: z.string().trim().min(2).max(140),
+      customerPhone: z.string().trim().min(8).max(40),
+      message: z.string().trim().min(3).max(2000),
+    })).mutation(async ({ input, ctx }) => {
+      limitPublicWrite(ctx, "customer-inquiry", 5, 10 * 60 * 1000);
+      const inquiryId = await createCustomerInquiry(input);
+      const delivered = await notifyOwner({
+        title: `New Bogota customer inquiry #${inquiryId}`,
+        content: `Name: ${input.customerName}\nPhone: ${input.customerPhone}\nMessage: ${input.message}`,
+      });
+      if (!delivered) {
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Your inquiry was saved, but TapDZ could not notify the owner. Please use WhatsApp instead." });
+      }
+      return { success: true as const, id: inquiryId };
+    }),
+    mine: adminProcedure.query(() => listCustomerInquiries()),
+  }),
   profileImages: router({
     bySlug: publicProcedure.input(z.object({ slug: z.string().min(1).max(80) })).query(async ({ input }) => ({ avatarUrl: await getDemoProfileImage(input.slug) })),
-    // Only the TapDZ owner account may change Bogota's public picture.
     save: adminProcedure.input(z.object({ slug: z.literal("wiam-mini-manage"), imageData: z.string().max(7_000_000) })).mutation(async ({ input }) => {
-      const match = input.imageData.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
-      if (!match) throw new Error("Please choose a PNG, JPEG, or WebP image.");
-      const [, contentType, encoded] = match;
-      const extension = contentType === "image/jpeg" ? "jpg" : contentType.slice("image/".length);
-      const { url } = await storagePut(`profiles/${input.slug}/avatar.${extension}`, Buffer.from(encoded, "base64"), contentType);
+      let image: ReturnType<typeof decodeProfileImageDataUri>;
+      try {
+        image = decodeProfileImageDataUri(input.imageData);
+      } catch (error) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "The uploaded image is invalid." });
+      }
+      const { url } = await storagePut(`profiles/${input.slug}/avatar.${image.extension}`, image.bytes, image.contentType);
       await saveDemoProfileImage(input.slug, url);
       return { avatarUrl: url };
     }),
@@ -331,23 +416,37 @@ export const appRouter = router({
   }),
   offers: router({
     publicBySlug: publicProcedure.input(z.object({ slug: z.string().min(1).max(100) })).query(async ({ input, ctx }) => {
-      const result = await getOfferBySlug(input.slug);
+      const result = await getPublicOfferBySlug(input.slug);
       if (result) void addOfferEvent({ offerId: result.offer.id, eventType: "view", userAgent: ctx.req.headers["user-agent"] });
+      if (result?.status === "expired") {
+        return {
+          status: result.status,
+          offer: {
+            id: result.offer.id,
+            businessName: result.offer.businessName,
+            title: result.offer.title,
+            expiresAt: result.offer.expiresAt,
+            location: result.offer.location,
+          },
+        };
+      }
       return result ?? null;
     }),
-    track: publicProcedure.input(z.object({ offerId: z.number().int().positive(), eventType: z.enum(["claim", "redeem", "click"]), target: z.string().max(80).optional() })).mutation(async ({ input, ctx }) => {
+    track: publicProcedure.input(z.object({ offerId: z.number().int().positive(), eventType: z.literal("click"), target: z.string().max(80).optional() })).mutation(async ({ input, ctx }) => {
       limitPublicWrite(ctx, "offer-track", 60, 60 * 1000);
+      if (!await getActiveOfferById(input.offerId)) throw new TRPCError({ code: "NOT_FOUND", message: "This offer is no longer available." });
       await addOfferEvent({ ...input, userAgent: ctx.req.headers["user-agent"] });
       return { success: true } as const;
     }),
     mine: protectedProcedure.query(async ({ ctx }) => getOfferForOwner(ctx.user.id)),
-    // Publishing public offers on the TapDZ domain is limited to the TapDZ owner account,
-    // so a random signed-in visitor cannot post offers or take the "bogota-offer" link.
-    save: adminProcedure.input(z.object({ slug: z.string().min(3).max(100).regex(/^[a-z0-9-]+$/), businessName: z.string().trim().min(2).max(140), title: z.string().trim().min(2).max(180), details: z.string().trim().min(2).max(MAX_OFFER_DETAILS_LENGTH), couponCode: z.string().trim().min(2).max(40), expiresAt: z.coerce.date().nullable(), location: z.string().trim().max(160).nullable(), whatsapp: z.string().trim().max(40).nullable(), status: z.enum(["draft", "active", "paused"]), ownerApproved: z.boolean().default(false) })).mutation(async ({ ctx, input }) => {
+    analytics: protectedProcedure.query(({ ctx }) => getOfferAnalytics(ctx.user.id)),
+    save: protectedProcedure.input(z.object({ slug: z.string().min(3).max(100).regex(/^[a-z0-9-]+$/), businessName: z.string().trim().min(2).max(140), title: z.string().trim().min(2).max(180), details: z.string().trim().min(2).max(MAX_OFFER_DETAILS_LENGTH), couponCode: z.string().trim().min(2).max(40), expiresAt: z.coerce.date().nullable(), location: z.string().trim().max(160).nullable(), whatsapp: z.string().trim().max(40).nullable(), status: z.enum(["draft", "active", "paused"]), ownerApproved: z.boolean().default(false) })).mutation(async ({ ctx, input }) => {
+      const existing = await getOfferForOwner(ctx.user.id);
+      if (!existing && ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN", message: "An admin must create your first offer." });
       const { ownerApproved, ...offerInput } = input;
       if (offerInput.status === "active" && !ownerApproved) throw new TRPCError({ code: "BAD_REQUEST", message: "Owner approval is required before publishing an active offer." });
       if (offerInput.status === "active" && (!offerInput.expiresAt || offerInput.expiresAt.getTime() <= Date.now())) throw new TRPCError({ code: "BAD_REQUEST", message: "Choose an expiry date in the future before publishing." });
-      return upsertOffer(ctx.user.id, offerInput);
+      return upsertOffer(ctx.user.id, { ...offerInput, slug: existing?.offer.slug ?? offerInput.slug });
     }),
   }),
 });
